@@ -974,50 +974,79 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun BoxScope.PreviewOverlay(){
-        BoxWithConstraints(Modifier.fillMaxSize()){
-        val landscape=maxWidth>=520.dp&&maxWidth>maxHeight
-        val compact=maxHeight<360.dp
-        val fraction=if(landscape).48f else 1f
-        val cardMaxHeight=maxHeight*.60f
-        ElevatedCard(Modifier.align(if(landscape)Alignment.TopStart else Alignment.TopCenter).padding(top=24.dp,start=10.dp,end=10.dp).fillMaxWidth(fraction)){
-            Row(Modifier.padding(6.dp),verticalAlignment=Alignment.CenterVertically){
-                IconButton(onClick={handleBack()}){Icon(Icons.Default.ArrowBack,"Edit destination")}
-                Column(Modifier.weight(1f)){
-                    Text(originLabel(),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(selected?.name?:"Destination",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold,maxLines=2)
-                }
-                IconButton(onClick={discardTrip();showMode("Map")}){Icon(Icons.Default.Close,"Cancel route")}
+    private fun PreviewHeader(compact:Boolean){
+        Row(Modifier.fillMaxWidth().padding(if(compact)4.dp else 6.dp),verticalAlignment=Alignment.CenterVertically){
+            IconButton(onClick={handleBack()}){Icon(Icons.Default.ArrowBack,"Edit destination")}
+            Column(Modifier.weight(1f)){
+                Text(originLabel(),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Text(selected?.name?:"Destination",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
             }
+            IconButton(onClick={discardTrip();showMode("Map")}){Icon(Icons.Default.Close,"Cancel route")}
         }
-        Column(Modifier.align(Alignment.CenterEnd).padding(8.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-            RoundControl("Fit route",Icons.Default.Place){cancelCountdown();fitRoute()}
-            RoundControl("Zoom in",Icons.Default.Add){map.changeZoom(1)}
-            FilledTonalIconButton(onClick={map.changeZoom(-1)},modifier=Modifier.size(48.dp)){Text("−",fontSize=24.sp)}
-        }
-        ElevatedCard(Modifier.align(if(landscape)Alignment.BottomStart else Alignment.BottomCenter).padding(10.dp).fillMaxWidth(fraction),shape=RoundedCornerShape(28.dp)){
-            Column(Modifier.heightIn(max=cardMaxHeight).verticalScroll(rememberScrollState()).padding(if(compact)8.dp else 13.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-                Row(verticalAlignment=Alignment.CenterVertically){
-                    Column(Modifier.weight(1f)){
-                        Text("${(routeDurationSeconds/60).roundToInt().coerceAtLeast(1)} min",style=if(compact)MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
-                        Text("${number(routeLengthKm,1)} km · driving estimate",style=MaterialTheme.typography.bodyMedium)
-                        viaStop?.let{Text("Via ${it.name} · $stopEstimate",style=MaterialTheme.typography.labelSmall)}
-                        Text("No live traffic",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                        if(routeOriginApproximate)Text("Estimated from approximate location. Guidance waits for precise GPS.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.error)
-                    }
-                    FilledTonalIconButton(onClick={selected?.let{beginPin(it,"RoutePreview")}}){Icon(Icons.Default.Edit,"Adjust pin")}
-                    FilledTonalIconButton(onClick={cancelCountdown();routeStepsOpen=true}){Icon(Icons.Default.List,"Route steps")}
+    }
+
+    @Composable
+    private fun PreviewDetails(compact:Boolean){
+        Column(Modifier.fillMaxWidth().padding(horizontal=if(compact)8.dp else 13.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Column(Modifier.weight(1f)){
+                    Text("${(routeDurationSeconds/60).roundToInt().coerceAtLeast(1)} min",style=if(compact)MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+                    Text("${number(routeLengthKm,1)} km · driving estimate",style=MaterialTheme.typography.bodyMedium)
+                    viaStop?.let{Text("Via ${it.name} · $stopEstimate",style=MaterialTheme.typography.labelSmall)}
+                    Text("No live traffic",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    if(routeOriginApproximate)Text("Estimated from approximate location. Guidance waits for precise GPS.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.error)
                 }
-                if(routeOptions.size>1)Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    routeOptions.forEachIndexed{index,option->FilterChip(selected=index==activeOption,onClick={cancelCountdown();activeOption=index;applyOption(option);fitRoute()},label={Text("${(option.seconds/60).roundToInt()} min · ${number(option.km,1)} km")})}
-                }
-                if(countdown!=null)TextButton(onClick={cancelCountdown()}){Text("Pause auto-start")}
-                Button(onClick={cancelCountdown();startGuidance()},modifier=Modifier.fillMaxWidth().height(if(compact)42.dp else 48.dp),shape=RoundedCornerShape(25.dp)){
-                    Icon(Icons.Default.PlayArrow,null);Spacer(Modifier.width(10.dp));Text(countdown?.let{"Start navigation ($it)"}?:"Start navigation",style=MaterialTheme.typography.titleMedium)
-                }
+                FilledTonalIconButton(onClick={selected?.let{beginPin(it,"RoutePreview")}},modifier=Modifier.size(44.dp)){Icon(Icons.Default.Edit,"Adjust pin")}
+                FilledTonalIconButton(onClick={cancelCountdown();routeStepsOpen=true},modifier=Modifier.size(44.dp)){Icon(Icons.Default.List,"Route steps")}
+            }
+            if(routeOptions.size>1)Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                routeOptions.forEachIndexed{index,option->FilterChip(selected=index==activeOption,onClick={cancelCountdown();activeOption=index;applyOption(option);fitRoute()},label={Text("${(option.seconds/60).roundToInt()} min · ${number(option.km,1)} km")})}
             }
         }
     }
+
+    @Composable
+    private fun PreviewActions(compact:Boolean){
+        HorizontalDivider()
+        Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
+            if(countdown!=null)TextButton(onClick={cancelCountdown()}){Text("Pause")}
+            Button(onClick={cancelCountdown();startGuidance()},modifier=Modifier.weight(1f).height(if(compact)42.dp else 48.dp),shape=RoundedCornerShape(25.dp)){
+                Icon(Icons.Default.PlayArrow,null,Modifier.size(19.dp));Spacer(Modifier.width(6.dp));Text(countdown?.let{"Start navigation ($it)"}?:"Start navigation",maxLines=1,style=MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+
+    @Composable
+    private fun BoxScope.PreviewOverlay(){
+        BoxWithConstraints(Modifier.fillMaxSize()){
+            val landscape=maxWidth>=520.dp&&maxWidth>maxHeight
+            val compact=maxHeight<360.dp
+            val availableHeight=(maxHeight-32.dp).coerceAtLeast(1.dp)
+            val cardMaxHeight=(maxHeight*.60f).coerceAtLeast(1.dp)
+            if(landscape){
+                ElevatedCard(Modifier.align(Alignment.TopStart).padding(top=24.dp,start=8.dp,end=8.dp).width((maxWidth*.42f).coerceIn(260.dp,410.dp)).heightIn(max=availableHeight),shape=RoundedCornerShape(24.dp)){
+                    Column(Modifier.fillMaxWidth()){
+                        PreviewHeader(true)
+                        HorizontalDivider()
+                        Column(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState())){PreviewDetails(true)}
+                        PreviewActions(true)
+                    }
+                }
+            }else{
+                ElevatedCard(Modifier.align(Alignment.TopCenter).padding(top=24.dp,start=10.dp,end=10.dp).fillMaxWidth()){PreviewHeader(compact)}
+                ElevatedCard(Modifier.align(Alignment.BottomCenter).padding(10.dp).fillMaxWidth().heightIn(max=cardMaxHeight),shape=RoundedCornerShape(28.dp)){
+                    Column(Modifier.fillMaxWidth()){
+                        Column(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState())){PreviewDetails(compact)}
+                        PreviewActions(compact)
+                    }
+                }
+            }
+            Column(Modifier.align(Alignment.CenterEnd).padding(8.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                RoundControl("Fit route",Icons.Default.Place){cancelCountdown();fitRoute()}
+                RoundControl("Zoom in",Icons.Default.Add){map.changeZoom(1)}
+                FilledTonalIconButton(onClick={map.changeZoom(-1)},modifier=Modifier.size(48.dp)){Text("−",fontSize=24.sp)}
+            }
+        }
     }
 
     @Composable
@@ -1056,25 +1085,28 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @OptIn(ExperimentalLayoutApi::class)
     @Composable
     private fun TurnPreviewStrip(compact:Boolean){
-        if(turnPreviews.isEmpty())return
-        BoxWithConstraints(Modifier.fillMaxWidth()){
-            val columns=if(maxWidth<295.dp && turnPreviews.size>2)2 else 4
-            Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
-                turnPreviews.chunked(columns).forEach{row->
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                        row.forEach{turn->
-                            Surface(Modifier.weight(1f),shape=RoundedCornerShape(24.dp),color=ComposeColor.White.copy(alpha=.16f),contentColor=ComposeColor.White){
-                                Row(Modifier.padding(horizontal=4.dp,vertical=3.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
-                                    ManeuverBadge(turn.symbol,turn.exit,if(compact)25.dp else 28.dp)
-                                    Text(if(turn.intervalKm>=1)"${number(turn.intervalKm,1)} km" else "${(turn.intervalKm*1000).roundToInt()} m",style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold,maxLines=1)
-                                }
-                            }
-                        }
+        if(navAlert!=NavAlert.NONE || turnPreviews.isEmpty())return
+        FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            turnPreviews.forEach{turn->
+                Surface(shape=RoundedCornerShape(24.dp),color=ComposeColor(NavAlert.NONE.tint),contentColor=ComposeColor.White,shadowElevation=2.dp){
+                    Row(Modifier.padding(start=9.dp,end=6.dp,top=4.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically){
+                        Text(if(turn.intervalKm>=1)"${number(turn.intervalKm,1)} km" else "${(turn.intervalKm*1000).roundToInt()} m",style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold,maxLines=1)
+                        Spacer(Modifier.width(3.dp))
+                        ManeuverBadge(turn.symbol,turn.exit,if(compact)22.dp else 24.dp)
                     }
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun GuidanceStack(compact:Boolean){
+        Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(5.dp)){
+            GuidanceInstructions(compact)
+            TurnPreviewStrip(compact)
         }
     }
 
@@ -1111,7 +1143,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     nextSignal?.takeIf{it<.5}?.let{km->Text("Signal ahead · ${(km*1000).roundToInt()} m",style=MaterialTheme.typography.labelSmall)}
-                    TurnPreviewStrip(compact)
                 }else{
                     Row(verticalAlignment=Alignment.CenterVertically){
                         ManeuverArrow(turnIcon.text,Modifier.size(if(compact)36.dp else 46.dp))
@@ -1162,19 +1193,17 @@ class MainActivity : ComponentActivity() {
             val margin=with(density){8.dp.roundToPx()}
             val topMargin=with(density){25.dp.roundToPx()}
             if(landscape){
-                Surface(Modifier.align(Alignment.CenterStart).padding(top=24.dp,start=8.dp,bottom=8.dp).width(panelWidth).fillMaxHeight().onSizeChanged{size->map.setDrivingInsets(top=topMargin,bottom=margin,left=size.width+margin*2)},shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=4.dp){
-                    Column(Modifier.fillMaxSize().padding(5.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){GuidanceInstructions(true)}
-                        HorizontalDivider();TripControls(true,true)
-                    }
-                }
+                var etaHeight by remember{mutableStateOf(84.dp)}
+                val topCardLimit=(maxHeight-24.dp-8.dp-8.dp-etaHeight).coerceAtLeast(48.dp)
+                Box(Modifier.align(Alignment.TopStart).padding(top=24.dp,start=8.dp).width(panelWidth).heightIn(max=topCardLimit).verticalScroll(rememberScrollState()).onSizeChanged{size->map.setDrivingInsets(top=topMargin,bottom=margin,left=size.width+margin*2)}){GuidanceStack(true)}
+                Surface(Modifier.align(Alignment.BottomStart).padding(start=8.dp,bottom=8.dp).width(panelWidth).onSizeChanged{size->etaHeight=with(density){size.height.toDp()}},shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=4.dp){TripControls(true,true)}
                 Column(Modifier.align(Alignment.TopEnd).padding(top=24.dp,end=8.dp),horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(5.dp)){
                     QuickMenuPill()
                     if(!quickMenu){if(verticalRail)GuidanceButtons(true)else Row(horizontalArrangement=Arrangement.spacedBy(3.dp)){GuidanceButtons(true)}}
                 }
                 Surface(Modifier.align(Alignment.BottomStart).padding(start=panelWidth+18.dp,bottom=12.dp),shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=3.dp){Box(Modifier.padding(horizontal=14.dp,vertical=5.dp)){SpeedReadout()}}
             }else{
-                Box(Modifier.align(Alignment.TopCenter).padding(top=24.dp,start=8.dp,end=8.dp).fillMaxWidth().onSizeChanged{size->map.setDrivingInsets(top=size.height+topMargin,left=0)}){GuidanceInstructions(compact)}
+                Box(Modifier.align(Alignment.TopCenter).padding(top=24.dp,start=8.dp,end=8.dp).fillMaxWidth().onSizeChanged{size->map.setDrivingInsets(top=size.height+topMargin,left=0)}){GuidanceStack(compact)}
                 if(compact)Row(Modifier.align(Alignment.CenterEnd).padding(end=8.dp),horizontalArrangement=Arrangement.spacedBy(3.dp),verticalAlignment=Alignment.CenterVertically){QuickMenuPill();if(!quickMenu)GuidanceButtons(true)}
                 else Column(Modifier.align(Alignment.CenterEnd).padding(end=8.dp),horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(6.dp)){QuickMenuPill();GuidanceButtons(false)}
                 Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp).fillMaxWidth().onSizeChanged{size->map.setDrivingInsets(bottom=size.height+margin)},shape=RoundedCornerShape(27.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=4.dp){TripControls(compact,false)}
@@ -1394,7 +1423,7 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Image(painterResource(R.drawable.app_icon),"Laluan MY",Modifier.size(64.dp))
             Text("Laluan MY",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
-            Text("0.9.0 Alpha 2 · Malaysian driving companion")
+            Text("0.9.0 Alpha 3 · Malaysian driving companion")
             Text("Independent, personal, non-profit open-source project")
             Text("Credits",style=MaterialTheme.typography.titleMedium)
             Text("Alan Tan — Creator & Maintainer")
@@ -1415,7 +1444,7 @@ class MainActivity : ComponentActivity() {
     private fun UpdatesPanel(){
         var url by remember{mutableStateOf(updates.manifestUrl)}
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text("App 0.9.0 Alpha 2")
+            Text("App 0.9.0 Alpha 3")
             Text("MapLibre 13.8.0 · Kotlin 2.2.21 · Compose 2025.10.00",style=MaterialTheme.typography.bodySmall)
             Text("Data version: ${updates.version}")
             Text(if(updates.lastUpdated>0)"Last updated: "+Date(updates.lastUpdated).toString() else "Bundled service configuration")
@@ -1817,7 +1846,7 @@ class MainActivity : ComponentActivity() {
             if(hasLocationPermission())requestLocation() else locationFailed("Location permission declined. Enable location to calculate a route.")
         }else if(requestCode==2&&checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED)startGuidance(restoring=resumeGuidance&&currentMode=="Guidance")
     }
-    private fun fetch(url:String):String {val c=URL(url).openConnection() as HttpURLConnection;c.connectTimeout=9000;c.readTimeout=18000;c.setRequestProperty("User-Agent","LaluanMY/0.9.0-alpha.2 (Android personal prototype)");return try{if(c.responseCode!=200)throw IllegalStateException("HTTP ${c.responseCode}");c.inputStream.bufferedReader().use{it.readText()}}finally{c.disconnect()}}
+    private fun fetch(url:String):String {val c=URL(url).openConnection() as HttpURLConnection;c.connectTimeout=9000;c.readTimeout=18000;c.setRequestProperty("User-Agent","LaluanMY/0.9.0-alpha.3 (Android personal prototype)");return try{if(c.responseCode!=200)throw IllegalStateException("HTTP ${c.responseCode}");c.inputStream.bufferedReader().use{it.readText()}}finally{c.disconnect()}}
     private fun distance(a:GeoPoint,b:GeoPoint):Double {val dlat=Math.toRadians(b.lat-a.lat);val dlon=Math.toRadians(b.lon-a.lon);val h=sin(dlat/2).pow(2)+cos(Math.toRadians(a.lat))*cos(Math.toRadians(b.lat))*sin(dlon/2).pow(2);return 6371*2*asin(sqrt(h.coerceIn(0.0,1.0)))}
     private fun findRest(){if(restBusy)return;val centre=gpsLocation?:map.center;restLastCentre=centre;restLastAt=System.currentTimeMillis();restBusy=true;restStatus="Searching nearby OpenStreetMap rest areas…";if(currentMode!="Guidance" && quickPanel==null)showMode("R&R")
         worker.execute { try {val q="[out:json][timeout:12];nwr[\"highway\"~\"^(services|rest_area)$\"](around:25000,${number(centre.lat)},${number(centre.lon)});out center tags;";val arr=fetchOverpass(q).getJSONArray("elements");val items=mutableListOf<Place>();for(i in 0 until arr.length()){val e=arr.getJSONObject(i);val tags=e.optJSONObject("tags")?:continue;val name=tags.optString("name");if(name.isBlank())continue;val pos=e.optJSONObject("center")?:e;val lat=pos.optDouble("lat");val lon=pos.optDouble("lon");if(!lat.isFinite()||!lon.isFinite())continue;val p=GeoPoint(lat,lon);items.add(Place(name,p,"${number(distance(centre,p),1)} km straight-line from search location"))};val result=items.distinctBy{it.name+it.point}.sortedBy{distance(centre,it.point!!)}.take(30);runOnUiThread{restBusy=false;restStops=result;restStatus=if(result.isEmpty())"No named areas returned · saved search directory" else "${result.size} areas · OpenStreetMap data";if(currentMode=="R&R")showMode("R&R")}}catch(_:Exception){runOnUiThread{restBusy=false;restStops=emptyList();restStatus="Nearby search unavailable · saved search directory";if(currentMode=="R&R")showMode("R&R")}} }

@@ -128,7 +128,7 @@ internal object SharedDestination {
             parseUrl(current,result.query)?.let{return it}
             val connection=URL(current.toASCIIString()).openConnection() as HttpURLConnection
             connection.instanceFollowRedirects=false;connection.connectTimeout=7000;connection.readTimeout=7000
-            connection.setRequestProperty("User-Agent","LaluanMY/0.9.0-alpha.2")
+            connection.setRequestProperty("User-Agent","LaluanMY/0.9.0-alpha.3")
             try{
                 if(connection.responseCode !in 300..399)return null
                 val next=connection.getHeaderField("Location")?:return null

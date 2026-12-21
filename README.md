@@ -2,7 +2,7 @@
 
 A personal, non-profit, open-source Android navigation companion for Malaysia. Created and maintained by Alan Tan with AI assistance from ChatGPT and OpenAI Codex.
 
-**Current version:** 0.9.0 Alpha 2 (early testing)
+**Current version:** 0.9.0 Alpha 3 (early testing)
 
 ## Features
 
@@ -12,8 +12,8 @@ A personal, non-profit, open-source Android navigation companion for Malaysia. C
 - Upcoming-turn map markers, route-specific mapped traffic signals, and junction/roundabout countdowns when road topology and positioning support them.
 - Nearby fuel, EV charging, parking and dining, highway rest areas and official traffic/CCTV information.
 - Home, Work, favorites and recent places, including coordinates and shared map-link imports.
-- Responsive portrait, landscape and split-screen navigation layouts, with a dedicated landscape guidance panel.
-- Up to four upcoming-turn previews within one kilometre, mapped lane and exit instructions, and a trip summary.
+- Responsive portrait, landscape and split-screen navigation layouts, with independent floating landscape guidance and ETA cards.
+- Up to four independent upcoming-turn pills within one kilometre, mapped lane and exit instructions, and a trip summary.
 - Optional automatic arrival completion for Home, Work and individual favorites.
 
 ## Downloads

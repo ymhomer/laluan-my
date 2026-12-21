@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0-alpha.3 — 2026-12-21
+
+- Move upcoming-turn previews out of the primary maneuver card. Each preview is an independent content-sized dark-teal pill, ordered by route progress, with distance and a maneuver icon. The pills wrap on narrow screens and retain the existing one-kilometre/four-turn limit.
+- Remove the full-height opaque landscape guidance background. Keep floating instructions and ETA controls with the map visible in between, reserving the measured ETA height.
+- Make the landscape route-preview header, scrollable route details and fixed Start navigation footer share one bounded panel. Keep Start and Pause accessible even when alternative routes are present. The portrait route preview also uses a fixed action footer.
+
+Validation: release build, vital lint, signature and alignment. Existing routing, junction and arrival checks retained. Actual screen rendering and road navigation require device verification.
+
 ## 0.9.0-alpha.2 — 2026-12-21
 
 - Reuse the main Android task for launcher, shared locations and active-navigation notification actions. Preserve the active trip when receiving a shared place.
