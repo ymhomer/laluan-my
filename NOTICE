@@ -1,0 +1,15 @@
+Laluan MY
+Copyright 2026 Alan Tan
+
+Project source: Apache License, Version 2.0.
+AI-assisted development: ChatGPT and OpenAI Codex.
+
+Third-party attribution
+- MapLibre Native (BSD 2-Clause): https://github.com/maplibre/maplibre-native
+  The upstream license is included under app/src/main/assets/licenses/.
+- AndroidX and Kotlin (Apache 2.0): https://developer.android.com/jetpack/androidx and https://kotlinlang.org/
+- OpenStreetMap data: © OpenStreetMap contributors, ODbL.
+  https://www.openstreetmap.org/copyright
+- OpenFreeMap and OpenMapTiles map attribution: https://openfreemap.org/ and https://openmaptiles.org/
+- Routing and search services: OSRM, Photon and Overpass API. Their infrastructure, data and services remain subject to their own terms.
+- Open Location Code: public specification, https://github.com/google/open-location-code
