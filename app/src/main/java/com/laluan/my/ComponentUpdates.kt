@@ -64,7 +64,7 @@ internal class ComponentUpdates(private val prefs: SharedPreferences) {
         connection.connectTimeout = 8000
         connection.readTimeout = 10000
         connection.instanceFollowRedirects = false
-        connection.setRequestProperty("User-Agent", "LaluanMY/0.9.0-alpha.1")
+        connection.setRequestProperty("User-Agent", "LaluanMY/0.9.0-alpha.2")
         return try {
             require(connection.responseCode == 200)
             val raw = connection.inputStream.use { input ->

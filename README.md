@@ -2,7 +2,7 @@
 
 A personal, non-profit, open-source Android navigation companion for Malaysia. Created and maintained by Alan Tan with AI assistance from ChatGPT and OpenAI Codex.
 
-**Current version:** 0.9.0 Alpha 1 (early testing)
+**Current version:** 0.9.0 Alpha 2 (early testing)
 
 ## Features
 
@@ -12,11 +12,13 @@ A personal, non-profit, open-source Android navigation companion for Malaysia. C
 - Upcoming-turn map markers, route-specific mapped traffic signals, and junction/roundabout countdowns when road topology and positioning support them.
 - Nearby fuel, EV charging, parking and dining, highway rest areas and official traffic/CCTV information.
 - Home, Work, favorites and recent places, including coordinates and shared map-link imports.
-- Responsive portrait, landscape and split-screen navigation layouts.
+- Responsive portrait, landscape and split-screen navigation layouts, with a dedicated landscape guidance panel.
+- Up to four upcoming-turn previews within one kilometre, mapped lane and exit instructions, and a trip summary.
+- Optional automatic arrival completion for Home, Work and individual favorites.
 
 ## Downloads
 
-Download the signed Android package from [GitHub Releases](https://github.com/ymhomer/laluan-my/releases) when published. Android 8.0 (API 26) or later is required. This alpha is intended for testing; real-world guidance, road coverage, layout and external service availability will vary. Verify the route and follow road signs. There is no live traffic or live traffic-light phase feed.
+Download the signed Android package from [GitHub Releases](https://github.com/ymhomer/laluan-my/releases). Android 8.0 (API 26) or later is required. This alpha is intended for testing; real-world guidance, road coverage, layout and external service availability will vary. Verify the route and follow road signs. There is no live traffic or live traffic-light phase feed.
 
 ## Build from source
 
@@ -57,3 +59,12 @@ Use [Issues](https://github.com/ymhomer/laluan-my/issues) to report a reproducib
 - **Project:** Independent, personal, non-profit and open source
 
 Project source is licensed under [Apache License 2.0](LICENSE). Third-party libraries, map data and external services retain their applicable licenses and terms. See [NOTICE](NOTICE).
+
+### Standalone guidance checks
+
+With the Kotlin JVM compiler available, run the synthetic alpha guidance checks from the repository root.
+
+```sh
+kotlinc app/src/main/java/com/laluan/my/RouteProgress.kt app/src/main/java/com/laluan/my/GuidancePresentation.kt tests/GuidancePresentationCheck.kt -include-runtime -d /tmp/laluan-guidance-check.jar
+java -jar /tmp/laluan-guidance-check.jar
+```

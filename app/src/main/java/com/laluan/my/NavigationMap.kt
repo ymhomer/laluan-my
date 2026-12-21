@@ -58,10 +58,11 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
         val top=drivingTop.toDouble().coerceIn(0.0,h*.30)
         val bottom=drivingBottom.toDouble().coerceIn(0.0,h*.30)
         val left=drivingLeft.toDouble().coerceIn(0.0,w*.45)
-        val extra=(h-top-bottom)*.30
+        val extra=(h-top-bottom)*(if(landscape).32 else .30)
+        val right=if(landscape)(resources.displayMetrics.density*55).toDouble().coerceAtMost(w*.13)else 0.0
         val compact=height/resources.displayMetrics.density<330f
         val level=(drivingLevel-.35-(if(compact).45 else 0.0)-(if(landscape).15 else 0.0)).coerceIn(5.0,19.0)
-        applyCamera(CameraPosition.Builder().target(point).zoom(level).bearing(desiredCamera.bearing).tilt(if(compact)34.0 else 43.0).padding(left,top+extra,0.0,bottom).build(),animate)
+        applyCamera(CameraPosition.Builder().target(point).zoom(level).bearing(desiredCamera.bearing).tilt(if(compact)34.0 else 43.0).padding(left,top+extra,right,bottom).build(),animate)
     }
     private var lastRenderedRoute: List<GeoPoint>? = null
     private var lastRenderedFuture: List<GeoPoint>? = null
