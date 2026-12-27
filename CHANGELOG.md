@@ -1,5 +1,65 @@
 # Changelog
 
+## 0.9.0-alpha.6 · Build 28 — 2026-12-27
+
+- Keep navigation active after arrival. Show the destination direction and distance after passing it. Use parking, trip information and route-back actions independently of the red × finish control.
+- Show arrival-time statistics in the live summary and full-trip statistics in history.
+- Add a stop, change the destination with optional remaining stops, or select a next destination. Apply the route only after a successful calculation.
+- Match numbered search and facility markers to their list entries. Add View on map and a return to the original search.
+- Refine lane arrows, roundabout preview numbers, fuel badge sizing and landscape controls.
+- Add system language detection and language selectors for the interface and offline voice. Cover core navigation in English, Bahasa Melayu, simplified Chinese, traditional Chinese and Tamil. Some secondary text remains in English.
+- Add a manual and pull-request Android build workflow for GitHub.
+
+## 0.9.0-alpha.5 · Build 27 — 2026-12-27
+
+- Record arrival while moving or via Mark arrived. Keep guidance and screen wake active by default.
+- Add a tappable arrival flag, undo, parking navigation and return to the original destination.
+- Keep the arrival milestone separate from the end of the trip in history. Preserve existing per-place auto-end preferences.
+
+
+## 0.9.0-alpha.5 · Build 26 — 2026-12-27
+
+- Show one upcoming fuel station with a live distance estimate, brand icon and inferred approach side where available. Tap for the detour and stop options.
+- Rank nearby searches locally first and widen the search when no strong local result is available. Preserve address and postcode matching.
+- Preview shared two-point Google Maps directions and choose a current or shared origin.
+- Show a two-by-two trip summary with start, end, duration and tracked distance. Mark inferred start times and number intermediate stops.
+- Learn usual routes from completed trips to saved places. Prefer the usual alternative within three minutes and 15% of the fastest estimate. Manage this per place.
+
+
+## 0.9.0-alpha.5 · Build 25 — 2026-12-27
+
+- Use recent GPS travel direction to constrain the departure segment during guidance recalculation. Retry without the bearing when OSRM reports no matching segment or route.
+
+## 0.9.0-alpha.5 · Build 24 — 2026-12-25
+
+- Introduce an L-shaped road with a mint northeast arrow across the adaptive launcher, home and About.
+- Replace Backdrop with opaque day and night surfaces, removing snapshot capture and the blur dependency.
+
+## 0.9.0-alpha.5 · Build 23 — 2026-12-25
+
+- Redraw the adaptive launcher and in-app logo, refine controls and align the search surface with Home and Work.
+- Apply Backdrop to idle home controls on Android 13+, with solid surfaces as fallback. Improve contrast in the default night map.
+- Separate arrival confirmation from guidance labels. Distinguish successful arrival, intermediate stops and early cancellation.
+- Add local trip history, deletion and a collapsible summary with recorded route segments and stop markers.
+- Verify arrival and GPS trace logic with synthetic inputs. Device rendering and live navigation need on-device checks.
+
+## 0.9.0-alpha.5 · Build 22 — 2026-12-22
+
+- Unify the blue tonal palette for settings, Nearby actions, selection controls and search in day and night themes.
+- Apply identical Material 3 Expressive shapes, size and colors to zoom in/out, location and other map controls. Use a matching vector zoom-out icon with an accessible label.
+- Preserve the navigation-specific teal, warning and destructive action colors.
+
+Validation: Release build, vital lint, signature and alignment passed. Shared zoom control and palette checks passed. Signed with the existing certificate, version code 22. Device appearance remains to be verified.
+
+## 0.9.0-alpha.4 — 2026-12-22
+
+- Adopt Material 3 Expressive using the public 1.5.0-alpha01 API and a shared day/night theme, shapes and typography.
+- Use animated button and toggle shapes, expressive loading and wavy search progress, and an expanding Quick Menu.
+- Refine home search, Nearby categories, navigation status transitions, arrival metrics and appearance selection with coordinated tonal surfaces.
+- Retain responsive floating navigation cards and independent upcoming-turn pills.
+
+Validation: Release build, vital lint, APK v2/v3 signature and alignment passed. Version code 21 and existing signing certificate verified. Actual device rendering, motion, and navigation remain to be tested.
+
 ## 0.9.0-alpha.3 — 2026-12-21
 
 - Move upcoming-turn previews out of the primary maneuver card. Each preview is an independent content-sized dark-teal pill, ordered by route progress, with distance and a maneuver icon. The pills wrap on narrow screens and retain the existing one-kilometre/four-turn limit.
@@ -31,3 +91,114 @@ First public alpha preparation.
 - Credit Alan Tan, ChatGPT and OpenAI Codex. Prepare the public source under Apache-2.0.
 
 Validation: release build and vital lint passed, signature and alignment verified, synthetic junction countdown tests passed. Device layout, actual GPS tracking, road topology and live provider behavior require further field testing.
+
+
+## 1.0.0-rc6 — 2026-12-20
+
+- Use Photon category reverse search for local Nearby queries, with a 12 km radius and verified amenity filtering. Retain Overpass for route-corridor queries, with a clearly indicated local fallback.
+- Report provider unavailability separately from an empty result. Filter invalid coordinates, deduplicate results and keep nearest-first ordering. Skip obsolete queued requests after category switches.
+- Diagnostic requests in Klang returned HTTP 502 from the default Overpass endpoint and HTTP 200 HTML from the alternate endpoint. Photon returned mapped facilities in all four supported categories.
+
+## 1.0.0-rc5 — 2026-12-20
+
+- Retain active trip state across window resizing, split-screen and orientation changes, with recovery after Activity recreation.
+- Adapt map overlays to landscape and short windows; reserve viewport space for maneuver and ETA cards and keep the driving camera responsive to layout changes.
+- Unify map controls and the header with Compose Material 3 surfaces and draw maneuver arrows using Compose Canvas. Expose Nearby categories on Map home and a compact dedicated control during guidance.
+- Remove unsupported media playback controls and player settings. Retain navigation voice audio focus and optional audio-mode call indication.
+
+## 1.0.0-rc4 — 2026-12-20
+
+- Improve Malaysian address matching, abbreviation handling, postcode and house-number precision, and optional nearby-first bias.
+- Add on-demand structured address search and explicitly labelled road-only matches. Preserve locality and distinct map coordinates.
+- Confirm search destinations on the map before routing; add nearby mapped addresses and place search within the selected area.
+- Support coordinate and full/short Plus Code searches, Android share-target and geo: intents, and user-shared Google Maps redirect links. The supplied business/lot example is absent from exact Photon results; no unverified point is fabricated.
+
+## 1.0.0-rc3 — 2026-12-20
+
+- Decouple full-screen address search and keyboard focus from GPS acquisition and map camera updates.
+- Accept a recent approximate or last-known position for labelled route estimates, while requiring a precise fix for reliable navigation and disabling auto-departure on approximate previews.
+- Keep the selected destination and map pin accessible when no route origin is available.
+- Separate location retry from online search retry and retain the RC2 permission profile.
+
+## 1.0.0-rc2 — 2026-12-20
+
+- Address the reported RC1 installation block by removing the READ_PHONE_STATE permission and notification-listener service declaration.
+- Control the active Android player using standard media keys and retain a preferred-player launch shortcut. Track call indications using ordinary audio mode during navigation; availability varies by device.
+- Retain navigation, map, place management, foreground trip tracking and data-only component updates.
+
+## 1.0.0-rc1 — 2026-12-20
+
+- Simplify Map home and introduce a full-screen destination directory with automatic search focus and optional GPS warnings.
+- Save and edit Home, Work and favorites using a shared map pin adjustment screen; display saved places and recent destinations on the map.
+- Add route corridor facility queries and up to five ordered intermediate stops, with the next stop and final trip estimates.
+- Integrate optional Android media session controls, transient audio focus, optional call indicators and active-trip foreground location service.
+- Add arrival summary, recovered network routing, About, credits, and staged versioned service-configuration updates with restore.
+- Retain the previous compatible SDK and dependency versions. Live traffic and a published component update source are pending.
+
+## 0.11.0 — 2026-12-20
+
+- Share the horizontal Quick Menu across map and guidance; retain in-app service panels.
+- Debounce address search and save Home, Work, favorites, recent destinations and unfinished trips locally.
+- Add a resizable route-step sheet, upcoming turns and voice replay, route alternatives, and a cancelable five-second auto-start.
+- Calculate one optional R&R waypoint within the complete trip, with stop and final ETA and a detour estimate.
+- Add voice volume, avoidance preferences, map/UI appearance and native ambient cache settings.
+
+## 0.10.0 — 2026-12-20
+
+- Separate driving maneuvers from GPS, off-route, rerouting and route-service status with colour-coded cards and small status lamps.
+- Use compact voice/follow/overview icons, preserve an explicit End action and improve system-bar contrast.
+- Add the driving Quick Menu, resizable R&R, camera, traffic and SOS panels, and partial-height official source pages.
+- Route via one optional R&R stop while retaining the original final destination; Continue trip or Skip stop restores routing to the destination.
+- Auto-calculate selected destinations and simplify the planner. Display nearby mapped traffic signal positions and highlight those near the upcoming route.
+
+
+## 0.9.0 — 2026-12-19
+
+- Migrate the Android interface to Jetpack Compose and Material 3, with native map overlays, destination lists, route preview, navigation, R&R, sources and actions.
+- Replace the custom raster renderer with MapLibre Native OpenGL and the OpenFreeMap Liberty vector style. Use native camera tilt, map labels, route source layers and in-app controls.
+- Keep the existing GPS, OSRM, search, voice and trip cancellation behavior, with Compose observable state and the MapLibre view lifecycle.
+
+## 0.8.0 — 2026-12-19
+
+- Reworked driving mode with a tilted heading-up map, lower vehicle marker, adaptive zoom, prominent maneuver card and simplified navigation controls.
+- Display only the remaining route in the driving camera; overview retains the full trip in muted styling. Confirm deviation faster and shorten the reroute cooldown.
+- Add optional offline English voice guidance and explicit end-trip cleanup of route, destination, search and pending requests.
+
+## 0.7.0 — 2026-12-19
+
+- Keep the screen on during foreground guidance, resume on returning to the activity, and suppress stale turn and ETA information when accurate GPS is absent.
+- Reuse a matching route preview near the tracked position, allow automatic retry of failed route requests, and validate route endpoints.
+- Bound route projection to the reachable portion and estimate time using per-step durations. Retain near-turn instructions until the vehicle passes the maneuver.
+
+## 0.6.0 — 2026-12-19
+
+- Search across Malaysia without location bias; rank exact and complete name/address matches before proximity. Label one-edit spelling suggestions and exclude unrelated partial matches.
+- Remove the previous route when editing or submitting a destination search and discard outdated responses. Display the selected place in the search field.
+- Add the mapped Taman Pontian Jaya neighbourhood in Johor as a saved search result.
+
+## 0.5.0 — 2026-12-19
+
+- Acquire location on launch when permission is already granted. Require a recent location for GPS-based routes, with an explicit map-centre option.
+- Label search distance and route origin, and distinguish road distance and estimated driving time without live traffic.
+
+## 0.4.0 — 2026-12-19
+
+- Separated route preview and active guidance layouts.
+- Added compact controls, collapsible menu, heading-up camera, vehicle arrow, compass, speed and estimated arrival.
+- Added rate-limited off-route recalculation for sustained movement.
+
+## 0.3.0 — 2026-12-19
+
+- Fixed route visibility by retaining full-route overview and adding explicit camera controls.
+- Recalculate from a fresh accurate GPS fix on guidance start.
+- Distinguish approaching a mapped road from leaving a previously joined route.
+
+## 0.2.0 — 2026-12-19
+
+- Added native address/business search and a verified mapped AEON fallback.
+- Sorted nearby R&R by current location with in-app directions and saved mapped places.
+- Added GPS route-following guidance and kept external official sources inside the app.
+
+## 0.1.0 — 2026-12-19
+
+Initial native Kotlin prototype with OpenStreetMap, on-demand positioning, R&R search, highway camera source cards, traffic channels, route preview and emergency dialer links. No Google Maps dependency.

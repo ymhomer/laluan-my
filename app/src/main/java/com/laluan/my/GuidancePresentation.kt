@@ -20,6 +20,24 @@ internal fun previewTurns(turns:List<UpcomingTurn>,currentBoundaryKm:Double,prog
     return result
 }
 
+/** Moving arrival records a milestone. A stationary fix sequence can confirm arrival at manual finish. */
+internal class ArrivalMarkerGate {
+    private var last=0L
+    private var count=0
+    fun reset(){last=0;count=0}
+    fun update(at:Long, remaining:Double, endpoint:Double, target:Double, accuracy:Float):Boolean {
+        if(at<=0 || remaining !in 0.0..0.080 || endpoint !in 0.0..0.075 ||
+            target !in 0.0..0.105 || accuracy !in 0f..20f){
+            reset()
+            return false
+        }
+        if(at<=last)return false
+        if(at-last>4000)count=0
+        last=at
+        return ++count>=2
+    }
+}
+
 /** Require multiple distinct precise, slow fixes near both the destination and routed endpoint. */
 internal class ArrivalConfirmation {
     private var firstAt=0L
@@ -27,7 +45,7 @@ internal class ArrivalConfirmation {
     private var count=0
     fun reset(){firstAt=0;lastAt=0;count=0}
     fun update(at:Long,remainingKm:Double,endpointKm:Double,destinationKm:Double,accuracy:Float,speed:Float?):Boolean{
-        val valid=at>0 && remainingKm<=.035 && endpointKm<=.045 && destinationKm<=.060 && accuracy.isFinite() && accuracy in 0f..15f && speed!=null&&speed.isFinite()&&speed in 0f..2.5f
+        val valid=at>0 && remainingKm<=.035 && endpointKm<=.045 && destinationKm<=.060 && accuracy.isFinite() && accuracy in 0f..15f && speed!=null&&speed.isFinite()&&speed in 0f..0.83f
         if(!valid){reset();return false}
         if(at<=lastAt)return false
         if(lastAt==0L || at-lastAt>4000L){firstAt=at;count=0}

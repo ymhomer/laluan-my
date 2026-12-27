@@ -19,10 +19,12 @@ class TripForegroundService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("trip", "Active navigation", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val end = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java).setAction("com.laluan.my.END_TRIP").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val preferred=getSharedPreferences(MainActivity::class.java.simpleName,MODE_PRIVATE).getString("language","system")
+        val code=preferred?.takeUnless{it=="system"}?:Language.resolve(resources.configuration.locales)
         val notification = Notification.Builder(this, "trip").setSmallIcon(android.R.drawable.ic_menu_directions)
-            .setContentTitle("Laluan MY navigation").setContentText("Tap to return to guidance").setContentIntent(open)
-            .addAction(Notification.Action.Builder(null, "End trip", end).build()).setOngoing(true).build()
+            .setContentTitle(Language.text(code,"Laluan MY navigation"))
+            .setContentText(Language.text(code,"Tap to return to guidance")).setContentIntent(open)
+            .setOngoing(true).build()
         try { startForeground(71, notification); running = true } catch (_: Exception) { stopSelf() }
         return START_NOT_STICKY
     }

@@ -1,11 +1,11 @@
+/build/
+/app/build/
 /.gradle/
-/.kotlin/
-/.idea/
 /local.properties
-**/build/
 *.apk
-*.aab
+*.keystore
+
+/.kotlin/
 *.idsig
 *.jks
-*.keystore
-*.iml
+/build-apk.sh

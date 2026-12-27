@@ -5,10 +5,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.*
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -82,6 +86,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.*
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 class MainActivity : ComponentActivity() {
     private class Label(initial:String=""){var text by mutableStateOf(initial)}
     private lateinit var audio:GuidanceAudio
@@ -100,12 +105,12 @@ class MainActivity : ComponentActivity() {
         val optionIndex:Int,val progress:Double,val origin:GeoPoint?,val originAccuracy:Float,
         val approximate:Boolean,val following:Boolean,val arrivedAtStop:Boolean,
         val startedAt:Long,val travelled:Double,val lastPosition:GeoPoint?,
-        val gps:GeoPoint?,val gpsAt:Long,val accuracy:Float
+        val gps:GeoPoint?,val gpsAt:Long,val accuracy:Float,val trace:TripTrace
     )
     private fun captureTrip():RetainedTrip?{
         val destination=selected?:return null
         if(currentMode!="Guidance" && currentMode!="RoutePreview" && currentMode!="Navigation")return null
-        return RetainedTrip(currentMode,destination,listOfNotNull(viaStop)+queuedStops,routeOptions,activeOption,trackedKm,routeOrigin,routeOriginAccuracy,routeOriginApproximate,guidanceFollow,stopArrived,tripStartedAt,tripTravelledKm,tripLastPosition,gpsLocation,gpsFixAt,gpsAccuracy)
+        return RetainedTrip(currentMode,destination,listOfNotNull(viaStop)+queuedStops,routeOptions,activeOption,trackedKm,routeOrigin,routeOriginAccuracy,routeOriginApproximate,guidanceFollow,stopArrived,tripStartedAt,tripTravelledKm,tripLastPosition,gpsLocation,gpsFixAt,gpsAccuracy,trace)
     }
     private fun restoreTrip(retained:RetainedTrip?,state:Bundle?){
         val mode=retained?.mode?:state?.getString("tripMode")?:return
@@ -120,10 +125,26 @@ class MainActivity : ComponentActivity() {
             routeOptions=retained.options
             activeOption=retained.optionIndex.coerceIn(0,maxOf(0,routeOptions.lastIndex))
             routeOptions.getOrNull(activeOption)?.let{applyOption(it);trackedKm=retained.progress.coerceIn(0.0,tracker?.lengthKm?:0.0);map.remainingRoute=tracker?.remainingPath(trackedKm)}
-            stopArrived=retained.arrivedAtStop;tripLastPosition=retained.lastPosition
-        }else stopArrived=state?.getBoolean("tripStopArrived")?:false
+            trace=retained.trace;stopArrived=retained.arrivedAtStop;tripLastPosition=retained.lastPosition
+        }else {
+            stopArrived=state?.getBoolean("tripStopArrived")?:false
+            trace.started=state?.getLong("tripWallStart")?.takeIf{it>0}
+        }
         tripStartedAt=(retained?.startedAt?:state?.getLong("tripStartedAt")?:0L).takeIf{it>0&&it<=SystemClock.elapsedRealtime()}?:SystemClock.elapsedRealtime()
         tripTravelledKm=(retained?.travelled?:state?.getDouble("tripTravelled")?:0.0).coerceAtLeast(0.0)
+        if(retained==null && state!=null && state.containsKey("arrivalTime")){
+            trace.arrival=ArrivalMark(state.getString("arrivalName").orEmpty(),
+                GeoPoint(state.getDouble("arrivalLat"),state.getDouble("arrivalLon")),
+                state.getLong("arrivalTime"),state.getDouble("arrivalKm"))
+        }
+        trace.arrival?.let{mark->
+            setArrival(mark)
+            val original=state?.getString("originalDestination")?.let{runCatching{decodePlace(JSONObject(it))}.getOrNull()}
+            if(original!=null && !samePlace(original,destination)){
+                originalDestination=original
+                parkingDestination=destination
+            }
+        }
         when(mode){
             "Guidance"->{
                 showMode("Guidance");guidancePanel();resumeGuidance=true;restoreGuidancePending=true
@@ -150,8 +171,269 @@ class MainActivity : ComponentActivity() {
     private var facilityStatus by mutableStateOf("")
     @Volatile private var facilityGeneration=0
     private val facilityWorker=Executors.newSingleThreadExecutor()
-    private data class ArrivalSummary(val destination:String,val minutes:Long,val distanceKm:Double,val arrivedAt:String,val automatic:Boolean)
-    private var arrivalSummary by mutableStateOf<ArrivalSummary?>(null)
+    private var trace = TripTrace()
+    private val tripStore by lazy { TripStore(this) }
+    private var history by mutableStateOf<List<TripSummary>>(emptyList())
+    private var historyOpen by mutableStateOf(false)
+    private var liveSummary by mutableStateOf(false)
+    private var arrivalSummary by mutableStateOf<TripSummary?>(null)
+    private val markerGate=ArrivalMarkerGate()
+    private var arrivalMark by mutableStateOf<ArrivalMark?>(null)
+    private var arrivalDetails by mutableStateOf<ArrivalMark?>(null)
+    private var parkingDestination:Place?=null
+    private var originalDestination:Place?=null
+    private var suppressMark=false
+    private var arrivalConfirmed by mutableStateOf(false)
+
+    private fun setArrival(mark:ArrivalMark?){
+        trace.arrival=mark
+        arrivalMark=mark
+        map.showArrival(mark)
+        if(mark!=null)originalDestination=selected
+        else originalDestination=null
+    }
+
+    private fun markArrival(){
+        val place=selected?:return
+        if(arrivalMark!=null || viaStop!=null || queuedStops.isNotEmpty())return
+        val point=lastGuidanceLocation?.takeIf{SystemClock.elapsedRealtime()-lastValidFixAt in 0L..15000L}
+            ?.let{GeoPoint(it.latitude,it.longitude)} ?: place.point ?: return
+        setArrival(ArrivalMark(place.name,point,System.currentTimeMillis(),trace.distanceKm))
+        if(!guidanceReady || navAlert!=NavAlert.NONE)trace.savedKey=null
+        checkpoint()
+    }
+
+    private fun undoArrival(){
+        liveSummary=false
+        val original=originalDestination
+        val reroute=parkingDestination!=null
+        parkingDestination=null
+        setArrival(null)
+        passedDestination=false
+        suppressMark=true
+        resetArrival()
+        if(reroute && original!=null){selected=original;map.destination=original.point;requestGuidanceRoute()}
+        checkpoint()
+    }
+
+    private var changeOpen by mutableStateOf(false)
+    private var pickingPoint by mutableStateOf(false)
+    private var proposedPlace by mutableStateOf<Place?>(null)
+    private var changeBusy by mutableStateOf(false)
+    private var keepStops by mutableStateOf(true)
+    private var changeToken=0
+
+    private fun closeChange(){
+        changeToken++
+        changeOpen=false
+        pickingPoint=false
+        proposedPlace=null
+        changeBusy=false
+    }
+
+    private fun openChange(){
+        closeChange()
+        quickMenu=false
+        quickPanel=null
+        keepStops=true
+        changeOpen=true
+    }
+
+    private fun changeRoute(place:Place,add:Boolean,keep:Boolean){
+        if(!guidance || changeBusy || place.point==null)return
+        val old=selected?:return
+        val end=if(add)old else place
+        val target=end.point?:return
+        val origin=gpsLocation?.takeIf{freshLocation() && gpsAccuracy<=40}
+        if(origin==null){toast("Waiting for precise GPS");return}
+        val pending=listOfNotNull(viaStop)+queuedStops
+        val stops=if(add)listOf(place)+pending else if(keep)pending else emptyList()
+        if(stops.size>5){toast("Maximum five stops");return}
+        if(stops.any{samePlace(it,end)} || add && pending.any{samePlace(it,place)}){
+            toast("Stop already in the trip")
+            return
+        }
+        val points=stops.mapNotNull{it.point}
+        if(points.size!=stops.size)return
+        val exclusions=listOfNotNull("toll".takeIf{avoidTolls},"motorway".takeIf{avoidHighways}).joinToString(",")
+        val direction=lastGuidanceLocation?.let{fix->
+            rerouteDirection(fix.bearing.takeIf{fix.hasBearing()},fix.speed.takeIf{fix.hasSpeed()},
+                fix.accuracy,SystemClock.elapsedRealtimeNanos()-fix.elapsedRealtimeNanos,
+                fix.bearingAccuracyDegrees.takeIf{fix.hasBearingAccuracy()},points.size)
+        }.orEmpty()
+        val token=++changeToken
+        val priorArrival=arrivalMark
+        changeBusy=true
+        routeWorker.execute{
+            val option=runCatching{requestOptions(origin,target,points,"",exclusions,direction).first()}.getOrNull()
+            runOnUiThread{
+                if(isDestroyed || !guidance || token!=changeToken)return@runOnUiThread
+                changeBusy=false
+                if(option==null || !freshLocation() || gpsAccuracy>40 || priorArrival!=arrivalMark || selected!=old || pending!=listOfNotNull(viaStop)+queuedStops){
+                    toast("Route unchanged. Try again.")
+                    return@runOnUiThread
+                }
+                closeChange()
+                quickPanel=null
+                sheetExpanded=false
+                routeGeneration++
+                routeBusy=false
+                if(arrivalMark!=null)parkingDestination=end.takeUnless{it==originalDestination}
+                trace.savedKey=null
+                directRemainingKm=if(add)currentRemainingKm.takeIf{it>0} else null
+                directRemainingSeconds=if(add)currentRemainingSeconds.takeIf{it>0} else null
+                selected=end
+                viaStop=stops.firstOrNull()
+                queuedStops=stops.drop(1)
+                stopArrived=false
+                routeOrigin=origin
+                routeUsesGps=true
+                manualOrigin=false
+                routeOptions=listOf(option)
+                activeOption=0
+                applyOption(option)
+                guidanceReady=true
+                guidanceJoined=false
+                guidanceFollow=true
+                navAlert=NavAlert.NONE
+                offRouteSamples=0
+                lastRerouteAt=SystemClock.elapsedRealtime()
+                stopVoice()
+                instructionDistance.text="Route ready"
+                guidanceLabel.text=end.name
+                guidanceDistance.text=routeSummary
+                lastGuidanceLocation?.let{followCamera(it,true)}
+                checkpoint()
+            }
+        }
+    }
+
+    @Composable
+    private fun BoxScope.ChangePanel(){
+        var query by remember{mutableStateOf("")}
+        val term=query.trim()
+        var results by remember(term){mutableStateOf(emptyList<Place>())}
+        var error by remember(term){mutableStateOf(false)}
+        val saved=(listOfNotNull(home,work)+favorites+recent).distinctBy(::placeKey)
+        val local=saved.filter{term.isBlank() || score(term,it)!=null}
+        val direct=directPlace(term)
+        LaunchedEffect(term){
+            if(term.length>=3 && direct==null){
+                delay(700)
+                val bias=searchBias()
+                val response=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+                    runCatching{fetchPhoton(PlaceSearch.normalizedQuery(term),bias)}
+                }
+                results=response.getOrDefault(emptyList())
+                error=response.isFailure
+            }
+        }
+        Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.78f).imePadding(),
+            shape=MaterialTheme.shapes.extraLarge,shadowElevation=8.dp){
+            Column(Modifier.padding(12.dp)){
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Text(tr("Change route"),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                    IconButton(onClick={closeChange()}){Icon(Icons.Default.Close,tr("Close"))}
+                }
+                OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),singleLine=true,label={Text(tr("Where to?"))})
+                TextButton(onClick={changeOpen=false;pickingPoint=true}){Text(tr("Choose location on map"))}
+                if(error)Text(tr("Search unavailable"))
+                LazyColumn(Modifier.weight(1f)){
+                    items((listOfNotNull(direct)+local+results).distinctBy(::placeKey).filter{it.point!=null}){place->
+                        ListItem(headlineContent={Text(place.name)},supportingContent={Text(place.detail,maxLines=2)},
+                            modifier=Modifier.clickable{changeOpen=false;proposedPlace=place})
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun ChangeDialog(place:Place){
+        AlertDialog(onDismissRequest={closeChange()},title={Text(place.name)},text={
+            Column(Modifier.verticalScroll(rememberScrollState())){
+                Text(place.detail)
+                if(viaStop!=null)Row(verticalAlignment=Alignment.CenterVertically){
+                    Checkbox(keepStops,{keepStops=it},enabled=!changeBusy)
+                    Text(tr("Keep remaining stops"))
+                }
+                if(arrivalMark==null)TextButton(enabled=!changeBusy,onClick={changeRoute(place,true,true)}){
+                    Text(tr("Add stop"))
+                }
+                TextButton(enabled=!changeBusy,onClick={changeRoute(place,false,keepStops)}){
+                    Text(tr(if(arrivalMark!=null)"Next destination" else "Change destination"))
+                }
+                if(changeBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+        },confirmButton={TextButton(onClick={closeChange()}){Text(tr("Cancel"))}})
+    }
+
+    private fun navigateToParking(place:Place)=changeRoute(place,false,false)
+
+    private var nearDestination by mutableStateOf(false)
+    private var confirmArrival by mutableStateOf(false)
+    private val historyScroll = androidx.compose.foundation.lazy.LazyListState()
+
+    private fun showSummary(trip: TripSummary?) {
+        if (arrivalSummary == null && trip == null) return
+        arrivalSummary = trip
+        map.showSummary(trip)
+    }
+
+    private var usualIndex by mutableStateOf(-1)
+    private var fastestIndex by mutableStateOf(-1)
+    private fun savedKey(place:Place):String? {
+        val point=place.point?:return null
+        val slot=when {
+            home?.let{samePlace(it,place)}==true -> "home"
+            work?.let{samePlace(it,place)}==true -> "work"
+            favorites.any{samePlace(it,place)} -> "favorite"
+            else -> return null
+        }
+        return "$slot:${point.lat},${point.lon}"
+    }
+    private fun learningEnabled(key:String)=getPreferences(MODE_PRIVATE).getBoolean("usual:$key",true)
+
+    @Composable
+    private fun HabitMenu(place:Place, close:()->Unit) {
+        val key=savedKey(place)?:return
+        val enabled=learningEnabled(key)
+        DropdownMenuItem(text={Text("Usual route · "+if(enabled)"On" else "Off")},onClick={
+            close()
+            getPreferences(MODE_PRIVATE).edit().putBoolean("usual:$key",!enabled).apply()
+        })
+        DropdownMenuItem(text={Text("Forget usual route")},onClick={
+            close()
+            updateHistory { records -> records.map { if(it.savedKey==key) it.copy(savedKey=null) else it } }
+        })
+    }
+
+    private var historyBusy by mutableStateOf(false)
+
+    private fun updateHistory(transform: ((List<TripSummary>) -> List<TripSummary>)? = null) {
+        val store = tripStore
+        historyBusy = true
+        TripStore.io.execute {
+            val result = runCatching {
+                val previous = store.read()
+                if (transform == null) previous else transform(previous).also { store.write(it) }
+            }
+            handler.post {
+                if (!isDestroyed) {
+                    historyBusy = false
+                    result.onSuccess { history = it }.onFailure {
+                        toast(if (transform == null) "Could not read trip history." else "Could not save trip history.")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun openHistory() {
+        historyOpen = true
+        updateHistory()
+    }
+
     private val arrivalConfirmation=ArrivalConfirmation()
     private var turnPreviews by mutableStateOf<List<TurnPreview>>(emptyList())
     private var roadReference by mutableStateOf("")
@@ -164,7 +446,7 @@ class MainActivity : ComponentActivity() {
     private var tripLastPosition:GeoPoint?=null
     private var activeNetwork:ConnectivityManager.NetworkCallback?=null
     private fun openSearch(slot:String?=null,focusInput:Boolean=true){
-        arrivalSummary=null
+        showSummary(null)
         markerSelected=null;quickPanel=null;favoriteEdit=null;clearRoute()
         assignPlace=slot;searchDraft="";searchQuery="";searchResults=emptyList();searchStatus="";searchBusy=false;searchGeneration++
         showMode("Navigation");if(focusInput){clearSearchFocus=0;searchFocusRequest++}else searchFocusRequest=0
@@ -178,7 +460,7 @@ class MainActivity : ComponentActivity() {
         val adjusted=place.copy(point=map.currentPoint())
         pinPlace=null;pinNearbyOpen=false;pinNearbyGeneration++
         if(assignPlace!=null){setSavedPlace(assignPlace!!,adjusted)}
-        else if(favoriteEdit!=null){val old=favoriteEdit!!;favorites=favorites.map{if(samePlace(it,old))adjusted.copy(autoEnd=old.autoEnd) else it};writePlaces("favorites",favorites);favoriteEdit=null;showMode("Navigation")}
+        else if(favoriteEdit!=null){val old=favoriteEdit!!;favorites=favorites.map{if(samePlace(it,old))adjusted else it};writePlaces("favorites",favorites);favoriteEdit=null;showMode("Navigation")}
         else {selectDestination(adjusted,true)}
     }
     private fun refreshMarkers(){
@@ -197,7 +479,7 @@ class MainActivity : ComponentActivity() {
     private fun checkComponents(){
         if(!foregroundVisible)return
         updates.check()
-        if(currentMode=="Map" && !routeBusy && !searchBusy && quickPanel==null && updates.applyWhenIdle())applyComponents()
+        if(currentMode=="Map" && arrivalSummary==null && !historyOpen && !routeBusy && !searchBusy && quickPanel==null && updates.applyWhenIdle())applyComponents()
     }
     private var routeStepsOpen by mutableStateOf(false)
     private var avoidTolls by mutableStateOf(false)
@@ -240,7 +522,6 @@ class MainActivity : ComponentActivity() {
     private var routeDetails by mutableStateOf<List<StepDetail>>(emptyList())
     private data class StepDetail(val instruction:String,val symbol:String,val distance:String,val point:GeoPoint?,val atKm:Double)
     private var searchLastRequest=0L
-    private var nearbyPreference by mutableStateOf(true)
     private var pinNearby by mutableStateOf<List<Place>>(emptyList())
     private var pinNearbyStatus by mutableStateOf("")
     @Volatile private var pinNearbyGeneration=0
@@ -281,8 +562,20 @@ class MainActivity : ComponentActivity() {
         if(currentMode=="Guidance"){sharedPending=result;return}
         openShared(result)
     }
+    private var sharedRoute by mutableStateOf<SharedDestination.Result?>(null)
+    private var sharedOriginName: String? = null
     private fun openShared(result:SharedDestination.Result){
         sharedPending=null;shareError="";quickPanel=null;quickMenu=false;assignPlace=null;favoriteEdit=null
+        if(result.start!=null && result.point!=null){
+            discardTrip()
+            finishLocation()
+            sharedRoute=result
+            showMode("SharedRoute")
+            map.destination=result.point
+            map.showSharedStart(result.start)
+            map.fit(listOf(result.start,result.point))
+            return
+        }
         if(result.point!=null){
             val returnMode=if(currentMode in listOf("Navigation","RoutePreview"))currentMode else "Map"
             beginPin(Place(result.label,result.point,if(result.approximate)"Approximate position from shared map · verify pin" else "Shared coordinates · verify pin","Shared location",source="Shared location"),returnMode)
@@ -290,6 +583,39 @@ class MainActivity : ComponentActivity() {
             openSearch(focusInput=false);searchDraft=result.query;searchFocusRequest=0;searchPlaces(result.query,force=true)
         }else shareError="No exact destination coordinates in the shared link. Share a pin or Plus Code."
     }
+    private fun chooseSharedRoute(useStart:Boolean){
+        val shared=sharedRoute?:return
+        val place=Place(shared.label,shared.point,"Shared coordinates","Shared location")
+        selectDestination(place)
+        if(useStart){
+            manualOrigin=true
+            routeOrigin=shared.start
+            sharedOriginName=shared.startLabel
+        }
+        calculateRoute(place)
+    }
+
+    @Composable
+    private fun BoxScope.SharedRoutePreview(){
+        val shared=sharedRoute?:return
+        BoxWithConstraints(Modifier.fillMaxSize()){
+            val wide=maxWidth>maxHeight && maxWidth>=520.dp
+            ElevatedCard(Modifier.align(if(wide)Alignment.CenterStart else Alignment.BottomCenter)
+                .padding(10.dp).fillMaxWidth(if(wide).43f else 1f).heightIn(max=maxHeight*.78f)){
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(14.dp)){
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Text(tr("Shared route"),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                        IconButton(onClick={handleBack()}){Icon(Icons.Default.Close,tr("Close"))}
+                    }
+                    Text("Start · "+shared.startLabel.orEmpty(),maxLines=2,overflow=TextOverflow.Ellipsis)
+                    Text("End · "+shared.label,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    Button(onClick={chooseSharedRoute(false)},modifier=Modifier.fillMaxWidth()){Text(tr("From current location"))}
+                    OutlinedButton(onClick={chooseSharedRoute(true)},modifier=Modifier.fillMaxWidth()){Text(tr("Use shared start"))}
+                }
+            }
+        }
+    }
+
     private var pinPartial by mutableStateOf(false)
     private val placeWorker=Executors.newSingleThreadExecutor()
     private fun score(query:String,place:Place)=PlaceSearch.match(query,place.name,place.detail,place.kind,place.house,place.postcode)
@@ -336,8 +662,8 @@ class MainActivity : ComponentActivity() {
         return null
     }
     private fun searchBias():String{
-        val point=gpsLocation?.takeIf{nearbyPreference && availablePlanningLocation()}?:return ""
-        return "&lat=${number(point.lat,2)}&lon=${number(point.lon,2)}&zoom=11&location_bias_scale=0.3"
+        val point=gpsLocation?.takeIf{availablePlanningLocation()}?:return ""
+        return "&lat=${number(point.lat,2)}&lon=${number(point.lon,2)}&zoom=11&location_bias_scale=0.75"
     }
     private fun fetchPhoton(query:String,bias:String):List<Place>{
         return parsePhoton(JSONObject(fetch("${updates.config.photon}?q=${URLEncoder.encode(query,"UTF-8")}&countrycode=MY&limit=30$bias")))
@@ -393,12 +719,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private val searchWorker=Executors.newSingleThreadExecutor()
-    private fun encodePlace(p:Place)=JSONObject().put("name",p.name).put("lat",p.point?.lat).put("lon",p.point?.lon).put("detail",p.detail).put("kind",p.kind).put("house",p.house).put("postcode",p.postcode).put("osmId",p.osmId).put("source",p.source).put("autoEnd",p.autoEnd)
+    private fun encodePlace(p:Place)=JSONObject().put("name",p.name).put("lat",p.point?.lat).put("lon",p.point?.lon).put("detail",p.detail).put("kind",p.kind).put("house",p.house).put("postcode",p.postcode).put("osmId",p.osmId).put("source",p.source)
     private fun decodePlace(o:JSONObject?):Place? {
         if(o==null)return null
         val lat=o.optDouble("lat");val lon=o.optDouble("lon")
         if(!lat.isFinite()||!lon.isFinite()||abs(lat)>85||abs(lon)>180)return null
-        return Place(o.optString("name"),GeoPoint(lat,lon),o.optString("detail"),o.optString("kind"),o.optString("house"),o.optString("postcode"),o.optString("osmId"),o.optString("source"),o.optBoolean("autoEnd",false))
+        return Place(o.optString("name"),GeoPoint(lat,lon),o.optString("detail"),o.optString("kind"),o.optString("house"),o.optString("postcode"),o.optString("osmId"),o.optString("source"))
     }
     private fun readPlaces(key:String):List<Place> = try {
         val a=JSONArray(getPreferences(MODE_PRIVATE).getString(key,"[]"))
@@ -417,23 +743,12 @@ class MainActivity : ComponentActivity() {
         writePlaces("trip",listOfNotNull(savedTrip,savedStop)+savedQueuedStops)
     }
     private fun setSavedPlace(slot:String,place:Place){
-        val updated=place.copy(autoEnd=(if(slot=="Home")home else work)?.autoEnd?:place.autoEnd)
+        val updated=place
         if(slot=="Home")home=updated else work=updated
         writePlaces(slot,listOf(updated))
         assignPlace=null
         discardTrip();searchFocusRequest=0;showMode("Navigation");refreshMarkers();toast("$slot saved")
     }
-    private fun toggleSavedAutoEnd(slot:String?,place:Place){
-        if(slot!=null){
-            val updated=place.copy(autoEnd=!place.autoEnd)
-            if(slot=="Home")home=updated else work=updated
-            writePlaces(slot,listOf(updated))
-        }else{
-            favorites=favorites.map{if(samePlace(it,place))it.copy(autoEnd=!it.autoEnd)else it}
-            writePlaces("favorites",favorites)
-        }
-    }
-    private fun autoEndSelected():Boolean=selected?.let{destination->(listOfNotNull(home,work)+favorites).any{it.autoEnd&&samePlace(it,destination)}}==true
     private fun resumeTrip(){
         val destination=savedTrip?:return
         val stop=savedStop;val remaining=savedQueuedStops
@@ -491,7 +806,7 @@ class MainActivity : ComponentActivity() {
     private val followingInstruction=Label()
         private val overviewButton=Label()
     private var speech: TextToSpeech? = null
-    private var speechReady = false
+    private var speechReady by mutableStateOf(false)
     private var voiceEnabled by mutableStateOf(true)
     private var spokenManeuver = -1.0
     private var spokenStage = 0
@@ -565,7 +880,9 @@ class MainActivity : ComponentActivity() {
     private val gpsWatchdog = object : Runnable {
         override fun run() {
             if(!guidance)return
+            if(SystemClock.elapsedRealtime()-lastValidFixAt>5000L)fuelHint=null
             if(SystemClock.elapsedRealtime()-lastValidFixAt>15_000L){
+                trace.gap();resetArrival()
                 navAlert=NavAlert.GPS_LOST;updateSignals()
                 stopVoice();map.routeUncertain=true;map.renderRoute()
                 followingInstruction.text=""
@@ -580,7 +897,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     private val handler = Handler(Looper.getMainLooper())
-    private data class Place(val name: String, val point: GeoPoint? = null, val detail: String = "", val kind:String="", val house:String="", val postcode:String="", val osmId:String="",val source:String="",val autoEnd:Boolean=false)
+    private data class Place(val name: String, val point: GeoPoint? = null, val detail: String = "", val kind:String="", val house:String="", val postcode:String="", val osmId:String="",val source:String="")
     private data class Highway(val code: String, val name: String, val operator: String)
     private val places = listOf(
         Place("AEON Mall Bukit Tinggi", GeoPoint(2.99397,101.4444), "Klang · mapped shopping centre"), Place("Klang", GeoPoint(3.0449,101.4456)), Place("Shah Alam", GeoPoint(3.0738,101.5183)),
@@ -637,7 +954,12 @@ class MainActivity : ComponentActivity() {
     private fun dial(number:String){
         try{startActivity(Intent(Intent.ACTION_DIAL,Uri.parse("tel:$number")))}catch(_:Exception){toast("Dialler unavailable.")}
     }
-    private fun toast(value:String)=Toast.makeText(this,value,Toast.LENGTH_SHORT).show()
+    private var language by mutableStateOf("system")
+    private var voiceLanguage by mutableStateOf("system")
+    private var phoneLanguage by mutableStateOf("en")
+    private fun uiLanguage()=if(language=="system")phoneLanguage else language
+    private fun tr(value:String)=Language.text(uiLanguage(),value)
+    private fun toast(value:String)=Toast.makeText(this,tr(value),Toast.LENGTH_SHORT).show()
     private fun number(value:Double,places:Int=5)=String.format(Locale.US,"%.${places}f",value)
 
     override fun onCreate(savedInstanceState:Bundle?){
@@ -647,12 +969,13 @@ class MainActivity : ComponentActivity() {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         try{HttpResponseCache.install(File(cacheDir,"http"),32L*1024*1024)}catch(_:Exception){}
         map=NavigationMap(this)
+        map.onArrivalClick={arrivalDetails=arrivalSummary?.arrival ?: arrivalMark}
         audio=GuidanceAudio(this){speech?.stop()};calls=CallMonitor(this){if(calls.active){stopVoice()}else{spokenManeuver=-1.0;spokenStage=0}}
         updates=ComponentUpdates(getPreferences(MODE_PRIVATE))
         callStatusEnabled=getPreferences(MODE_PRIVATE).getBoolean("callStatus",true)
         audioMode=getPreferences(MODE_PRIVATE).getString("audioMode","Reduce media volume")?:"Reduce media volume"
         applyComponents()
-        map.onPersonalMarker={id->if(currentMode=="Map")markerSelected=markerLookup[id]}
+        map.onPersonalMarker={id->if(currentMode=="Map" && arrivalSummary==null && !historyOpen)markerSelected=markerLookup[id]}
         val cm=getSystemService(ConnectivityManager::class.java)
         val callback=object:ConnectivityManager.NetworkCallback(){
             override fun onAvailable(network:Network){handler.post{
@@ -664,12 +987,14 @@ class MainActivity : ComponentActivity() {
         }
         try{cm.registerDefaultNetworkCallback(callback);activeNetwork=callback}catch(_:Exception){}
 
-        map.onPointSelected={point->if(currentMode=="Map")beginPin(Place("Selected map point",point),"Map")}
+        map.onPointSelected={point->if(pickingPoint){pickingPoint=false;proposedPlace=Place("Selected map point",point)}else if(currentMode=="Map" && arrivalSummary==null && !historyOpen)beginPin(Place("Selected map point",point),"Map")}
         map.onViewportIdle={_,_->}
         map.onInteraction={cancelCountdown();if(guidance){guidanceFollow=false;overviewButton.text="Follow"}}
+        language=getPreferences(MODE_PRIVATE).getString("language","system")?:"system"
+        voiceLanguage=getPreferences(MODE_PRIVATE).getString("voiceLanguage","system")?:"system"
+        phoneLanguage=Language.resolve(resources.configuration.locales)
         voiceEnabled=getPreferences(MODE_PRIVATE).getBoolean("voiceEnabled",true)
         themeMode=getPreferences(MODE_PRIVATE).getString("themeMode","Auto")?:"Auto";updateTheme()
-        nearbyPreference=getPreferences(MODE_PRIVATE).getBoolean("nearbyPreference",true)
         autoStart=getPreferences(MODE_PRIVATE).getBoolean("autoStart",true)
         avoidTolls=getPreferences(MODE_PRIVATE).getBoolean("avoidTolls",false);avoidHighways=getPreferences(MODE_PRIVATE).getBoolean("avoidHighways",false)
         voiceVolume=getPreferences(MODE_PRIVATE).getFloat("voiceVolume",1f)
@@ -680,9 +1005,7 @@ class MainActivity : ComponentActivity() {
         val retained=lastCustomNonConfigurationInstance as? RetainedTrip
         restoreTrip(retained,savedInstanceState)
         setContent{
-            MaterialTheme(colorScheme=if(nightMode)darkColorScheme(primary=ComposeColor(0xFF9AC8FF),surface=ComposeColor(0xFF182B3B),background=ComposeColor(0xFF102332)) else lightColorScheme(primary=ComposeColor(0xFF1765C2),onPrimary=ComposeColor.White,
-                secondary=ComposeColor(0xFF1C625C),surface=ComposeColor(0xFFF9FBFD),background=ComposeColor(0xFFF3F6FA),
-                surfaceVariant=ComposeColor(0xFFE8EEF5),onSurface=ComposeColor(0xFF14283C))){
+            LaluanTheme(nightMode) {
                 Screen()
             }
         }
@@ -696,6 +1019,15 @@ class MainActivity : ComponentActivity() {
         showMode(mode)
     }
     private fun showMode(mode:String){
+        if(mode!="Navigation")searchMap=false
+        if(mode!="SharedRoute" && sharedRoute!=null){
+            sharedRoute=null
+            map.showSharedStart(null)
+        }
+        if(mode!="Map"){
+            historyOpen=false
+            showSummary(null)
+        }
         if(mode=="Navigation" && currentMode!="Navigation" && currentMode!="RoutePreview" && currentMode!="AdjustPin")plannerReturnMode=if(currentMode=="R&R")"R&R" else "Map"
         if(mode!="Navigation")pendingRoute=null
         if(guidance && mode!="Guidance")stopGuidance()
@@ -721,26 +1053,87 @@ class MainActivity : ComponentActivity() {
     private fun toggleVoice(){
         voiceEnabled=!voiceEnabled
         getPreferences(MODE_PRIVATE).edit().putBoolean("voiceEnabled",voiceEnabled).apply()
-        if(!voiceEnabled)stopVoice() else if(!speechReady)toast("Offline English voice unavailable")
+        if(!voiceEnabled)stopVoice() else if(!speechReady)toast("Offline voice unavailable")
     }
     private fun editSearch(value:String){
         if(value==searchDraft)return
         clearRoute();searchGeneration++;searchBusy=false;searchStatus="";searchResults=emptyList();searchQuery="";searchDraft=value
     }
+    private var searchMap by mutableStateOf(false)
+    private var resultIndex by mutableStateOf(-1)
+    private val resultScroll=androidx.compose.foundation.lazy.LazyListState()
+    private val facilityScroll=androidx.compose.foundation.lazy.LazyListState()
+    private val plannerScroll=androidx.compose.foundation.lazy.LazyListState()
+
+    private fun focusResult(index:Int,place:Place){
+        resultIndex=index
+        if(!guidance)place.point?.let{map.fit(listOfNotNull(it,gpsLocation?.takeIf{availablePlanningLocation()}))}
+    }
+
+    @Composable
+    private fun BoxScope.SearchMapPanel(results:List<Place>){
+        BoxWithConstraints(Modifier.fillMaxSize()){
+            val wide=maxWidth>=520.dp && maxWidth>maxHeight
+            Surface(Modifier.align(if(wide)Alignment.CenterStart else Alignment.BottomCenter)
+                .fillMaxWidth(if(wide).56f else 1f).fillMaxHeight(if(wide)1f else .46f),
+                shape=MaterialTheme.shapes.extraLarge,shadowElevation=6.dp){
+                Column(Modifier.padding(10.dp)){
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Text(searchDraft,Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
+                        TextButton(onClick={searchMap=false}){Text(tr("List"))}
+                    }
+                    LazyColumn(state=resultScroll){
+                        items(results.size){index->
+                            val place=results[index]
+                            ListItem(headlineContent={Text("${index+1}. ${place.name}")},
+                                supportingContent={Text(place.detail,maxLines=2)},
+                                colors=ListItemDefaults.colors(containerColor=if(index==resultIndex)MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface),
+                                modifier=Modifier.clickable{focusResult(index,place)},
+                                trailingContent={TextButton(onClick={searchMap=false;beginPin(place)}){Text(tr("Route"))}})
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun searchMatches():List<Pair<Place,Int>>{
         val query=searchDraft.trim()
         val custom=listOfNotNull(directPlace(query))
         val local=(listOfNotNull(home,work)+favorites+recent+places).filter{query.isBlank()||score(query,it)!=null}
         val remote=if(query==searchQuery)searchResults else emptyList()
         val centre=gpsLocation?.takeIf{availablePlanningLocation()}
+        val address=PlaceSearch.address(query)
+        val localFirst=address==null && PlaceSearch.postcode(query)==null && !query.contains(',') && centre!=null
         return (custom+local+remote).distinctBy(::placeKey)
             .mapNotNull{p->(if(p in custom||p.kind in listOf("Plus Code","Shared location")||query.isBlank())0 else score(query,p))?.let{p to it}}
-            .sortedWith(compareBy<Pair<Place,Int>>{it.second}.thenBy{if(nearbyPreference && centre!=null)it.first.point?.let{p->distance(centre,p)}?:Double.MAX_VALUE else 0.0})
+            .sortedWith(compareBy<Pair<Place,Int>>{if(localFirst && it.second<=1)0 else it.second}
+                .thenBy{if(centre!=null)it.first.point?.let{p->distance(centre,p)}?:Double.MAX_VALUE else 0.0}
+                .thenBy{it.second})
     }
 
     @Composable
     private fun Screen(){
         val mode=currentMode
+        val nearby=quickPanel=="Nearby"
+        val results=when{
+            nearby->if(facilityType=="Fuel")fuelChoices.map{it.place} else facilityResults
+            searchMap && mode=="Navigation"->searchMatches().map{it.first}.filter{it.point!=null}
+            else->emptyList()
+        }
+        LaunchedEffect(results,nearby,searchMap){
+            resultIndex=-1
+            map.setResults(results.mapNotNull{it.point},-1)
+            map.onResultClick={index->results.getOrNull(index)?.let{focusResult(index,it)}}
+            if(results.isNotEmpty() && !guidance){
+                val points=results.take(5).mapNotNull{it.point}
+                map.fit(points+listOfNotNull(gpsLocation?.takeIf{availablePlanningLocation()}))
+            }
+        }
+        LaunchedEffect(resultIndex,results){
+            map.setResults(results.mapNotNull{it.point},resultIndex)
+            if(resultIndex in results.indices)(if(nearby)facilityScroll else resultScroll).scrollToItem(resultIndex)
+        }
         LaunchedEffect(Unit){
             while(true){checkComponents();delay(30_000)}
         }
@@ -761,11 +1154,11 @@ class MainActivity : ComponentActivity() {
                 countdown=null
             }
         }
-        BackHandler(enabled=arrivalSummary!=null || sourceView!=null || mode!="Map" || selected!=null || quickPanel!=null || quickMenu || routeStepsOpen || markerSelected!=null ){handleBack()}
+        BackHandler(enabled=historyOpen || arrivalSummary!=null || sourceView!=null || mode!="Map" || selected!=null || quickPanel!=null || quickMenu || routeStepsOpen || markerSelected!=null ){handleBack()}
         Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
             Column(Modifier.fillMaxSize().systemBarsPadding()){
                 Box(Modifier.fillMaxWidth().weight(1f)){
-                    AndroidView(factory={map},modifier=Modifier.fillMaxSize(),update={view->view.visibility=if(mode=="Navigation")View.INVISIBLE else View.VISIBLE})
+                    AndroidView(factory={map},modifier=Modifier.fillMaxSize(),update={view->view.visibility=if(mode=="Navigation" && !searchMap)View.INVISIBLE else View.VISIBLE})
                     // The vector map is persistent across screens, including route preview and guidance.
                     if(mode!="Navigation" && map.status.isNotBlank())Surface(
                         modifier=Modifier.align(Alignment.Center).padding(16.dp),
@@ -773,80 +1166,127 @@ class MainActivity : ComponentActivity() {
                     ){
                         Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){
                             Text(map.status,style=MaterialTheme.typography.bodySmall)
-                            if(map.status.contains("unavailable",true))TextButton(onClick={map.retry()}){Text("Retry")}
+                            if(map.status.contains("unavailable",true))TextButton(onClick={map.retry()}){Text(tr("Retry"))}
                         }
                     }
+                    val homeVisible = mode=="Map" && arrivalSummary==null && !historyOpen
+                    if (homeVisible) HomeOverlay()
                     when(mode){
                         "Guidance"->DrivingOverlay()
                         "RoutePreview"->PreviewOverlay()
-                        "Map"->HomeOverlay()
+                        "Map"->Unit
+                        "SharedRoute"->SharedRoutePreview()
                         "AdjustPin"->PinOverlay()
                         "Navigation"->Unit
                         else->{Header(Modifier.align(Alignment.TopCenter).padding(top=26.dp,start=12.dp,end=12.dp));AuxiliaryOverlay(mode)}
                     }
-                    if(mode!="Navigation")Text("© OpenStreetMap · OpenFreeMap · OpenMapTiles",
+                    if(mode!="Navigation" || searchMap)Text("© OpenStreetMap · OpenFreeMap · OpenMapTiles",
                         modifier=Modifier.align(Alignment.TopStart).padding(6.dp).background(ComposeColor.White.copy(alpha=.86f),RoundedCornerShape(6.dp)).padding(4.dp),
                         color=ComposeColor(0xFF344757),style=MaterialTheme.typography.labelSmall)
-                    if(mode=="Navigation")Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.surface){Planner()}
+                    if(mode=="Navigation" && searchMap)SearchMapPanel(results) else if(mode=="Navigation")Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.surface){Planner()}
                     quickPanel?.let{AuxiliaryOverlay(it,true)}
                     if(routeStepsOpen)RouteDetails()
-                    if(mode=="Map")arrivalSummary?.let{ArrivalOverlay(it)}
+                    if(mode=="Map"){
+                        if(historyOpen && arrivalSummary==null) HistoryOverlay()
+                        arrivalSummary?.let{ArrivalOverlay(it)}
+                    }
+                    if(changeOpen)ChangePanel()
+                    proposedPlace?.let{ChangeDialog(it)}
+                    if(pickingPoint)TextButton(onClick={closeChange()},modifier=Modifier.align(Alignment.Center).background(MaterialTheme.colorScheme.surface)){Text(tr("Long press the map · Cancel"))}
+                    if(liveSummary && guidance) {
+                        remember{trace.summary(selected?.name.orEmpty(),(SystemClock.elapsedRealtime()-tripStartedAt).coerceAtLeast(0)/1000,true)}?.let{
+                            ArrivalOverlay(it,true)
+                        }
+                    }
+                    arrivalDetails?.let { mark ->
+                        AlertDialog(onDismissRequest={arrivalDetails=null},title={Text(mark.name)},
+                            text={Text(tr("Arrived")+" · "+mark.displayTime+"\n"+number(mark.km,1)+" km from start")},
+                            confirmButton={TextButton(onClick={arrivalDetails=null}){Text(tr("Close"))}},
+                            dismissButton={if(guidance && arrivalSummary==null)Column{
+                                TextButton(onClick={arrivalDetails=null;undoArrival()}){Text(tr("Undo arrival"))}
+                                TextButton(onClick={
+                                    arrivalDetails=null
+                                    originalDestination?.let{changeRoute(it,false,false)}
+                                }){Text(tr("Route back"))}
+                            }})
+                    }
+                    if(confirmArrival) AlertDialog(
+                        onDismissRequest={confirmArrival=false},
+                        title={Text(tr("Have you arrived?"))},
+                        text={Text("GPS cannot confirm your arrival. Choose how to end this trip.")},
+                        confirmButton={TextButton(onClick={markArrival();completeTrip(arrived=true)}){Text(tr("I’ve arrived"))}},
+                        dismissButton={TextButton(onClick={completeTrip(arrived=false)}){Text(tr("End early"))}}
+                    )
                     sourceView?.let{web->SourceOverlay(web)}
                 }
             }
         }
-        if(shareBusy)AlertDialog(onDismissRequest={shareGeneration++;shareBusy=false},title={Text("Opening shared location")},text={Row(verticalAlignment=Alignment.CenterVertically){CircularProgressIndicator(Modifier.size(24.dp));Text("Reading the shared map link",Modifier.padding(start=12.dp))}},confirmButton={TextButton(onClick={shareGeneration++;shareBusy=false}){Text("Cancel")}})
-        if(shareError.isNotBlank())AlertDialog(onDismissRequest={shareError=""},title={Text("Shared location")},text={Text(shareError)},confirmButton={TextButton(onClick={shareError=""}){Text("Close")}})
+        fuelDialog?.let{choice->
+            AlertDialog(onDismissRequest={fuelDialog=null},title={Text(choice.place.name)},
+                text={Text("Estimated detour · +${choice.detour} min")},
+                confirmButton={TextButton(onClick={fuelDialog=null;addStop(choice.place)}){Text(tr("Add stop"))}},
+                dismissButton={TextButton(onClick={fuelDialog=null}){Text(tr("Cancel"))}})
+        }
+        if(shareBusy)AlertDialog(onDismissRequest={shareGeneration++;shareBusy=false},title={Text("Opening shared location")},text={Row(verticalAlignment=Alignment.CenterVertically){LoadingIndicator(Modifier.size(32.dp));Text("Reading the shared map link",Modifier.padding(start=12.dp))}},confirmButton={TextButton(onClick={shareGeneration++;shareBusy=false}){Text(tr("Cancel"))}})
+        if(shareError.isNotBlank())AlertDialog(onDismissRequest={shareError=""},title={Text("Shared location")},text={Text(shareError)},confirmButton={TextButton(onClick={shareError=""}){Text(tr("Close"))}})
         sharedPending?.let{shared->
-            AlertDialog(onDismissRequest={sharedPending=null},title={Text("Shared destination")},text={Text(shared.label+"\nChoose how to use this location in your current trip.")},
-                confirmButton={TextButton(onClick={sharedPending=null;endTrip();openShared(shared)}){Text("Replace trip")}},
-                dismissButton={Row{if(shared.point!=null && !shared.approximate && guidance)TextButton(onClick={sharedPending=null;addStop(Place(shared.label,shared.point,"Shared coordinates","Shared location"))}){Text("Add stop")};TextButton(onClick={sharedPending=null}){Text("Cancel")}}})
+            AlertDialog(onDismissRequest={sharedPending=null},title={Text(tr("Shared destination"))},text={Text(shared.label)},
+                confirmButton={TextButton(onClick={
+                    sharedPending=null
+                    openChange()
+                    if(shared.point!=null && !shared.approximate)proposedPlace=Place(shared.label,shared.point)
+                }){Text(tr("Change route"))}},
+                dismissButton={TextButton(onClick={sharedPending=null}){Text(tr("Cancel"))}})
         }
 
         cameraSelected?.let{highway->
             AlertDialog(onDismissRequest={cameraSelected=null},title={Text("${highway.code} · ${highway.name}")},
                 text={Text("Live camera feed depends on the highway operator. Open the official source for current availability.")},
                 confirmButton={TextButton(onClick={cameraSelected=null;open("https://www.llm.gov.my/awam/cctv1")}){Text("Open LLM")}},
-                dismissButton={TextButton(onClick={cameraSelected=null}){Text("Close")}})
+                dismissButton={TextButton(onClick={cameraSelected=null}){Text(tr("Close"))}})
         }
     }
 
     @Composable
     private fun Header(modifier:Modifier=Modifier){
-        Surface(modifier.fillMaxWidth(),shape=RoundedCornerShape(32.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=4.dp){
+        Surface(modifier.fillMaxWidth(),shape=MaterialTheme.shapes.extraLarge,color=MaterialTheme.colorScheme.surface,shadowElevation=3.dp){
             Row(Modifier.padding(start=12.dp,end=4.dp,top=3.dp,bottom=3.dp),verticalAlignment=Alignment.CenterVertically){
                 Image(painterResource(R.drawable.app_icon),contentDescription="Laluan MY",modifier=Modifier.size(32.dp))
                 Column(Modifier.weight(1f).padding(start=10.dp)){
                     Text("Laluan MY",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold,maxLines=1)
                     Text(locationLabel.text,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
-                IconButton(onClick={quickPanel="Settings";sheetExpanded=true},modifier=Modifier.size(44.dp)){Icon(Icons.Default.Settings,"Settings")}
+                if(currentMode=="Map")IconButton(onClick={quickMenu=false;markerSelected=null;openHistory()},modifier=Modifier.size(44.dp)){
+                    Icon(painterResource(R.drawable.ic_history),tr("Trip history"),tint=MaterialTheme.colorScheme.primary)
+                }
+                FilledTonalIconButton(onClick={quickPanel="Settings";sheetExpanded=true},modifier=Modifier.size(44.dp),colors=IconButtonDefaults.filledTonalIconButtonColors(containerColor=MaterialTheme.colorScheme.primaryContainer,contentColor=MaterialTheme.colorScheme.primary)){Icon(painterResource(R.drawable.ic_settings),tr("Settings"))}
             }
         }
     }
 
     private fun openNearby(type:String?=null){
+        nearestFuel=false
         if(type!=null)facilityType=type
         quickMenu=false;quickPanel="Nearby";sheetExpanded=false;findFacilities()
     }
 
     @Composable
     private fun NearbyControl(size:androidx.compose.ui.unit.Dp=48.dp){
-        FilledTonalIconButton(onClick={openNearby()},modifier=Modifier.size(size),colors=IconButtonDefaults.filledTonalIconButtonColors(containerColor=MaterialTheme.colorScheme.surface,contentColor=MaterialTheme.colorScheme.primary)){
-            Icon(painterResource(R.drawable.ic_nearby),"Nearby facilities")
+        MapControl({openNearby()},size){
+            Icon(painterResource(R.drawable.ic_nearby),tr("Nearby facilities"))
         }
     }
 
     @Composable
     private fun NearbyStrip(modifier:Modifier=Modifier){
         val facilities=listOf(Triple("Fuel","Fuel",R.drawable.ic_fuel),Triple("EV charging","EV",R.drawable.ic_ev),Triple("Parking","Parking",R.drawable.ic_parking),Triple("Food","Food",R.drawable.ic_food))
-        Surface(modifier.fillMaxWidth(),shape=RoundedCornerShape(28.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=3.dp){
+        Surface(modifier.fillMaxWidth(),shape=MaterialTheme.shapes.extraLarge,color=MaterialTheme.colorScheme.surface,shadowElevation=3.dp){
             Row(Modifier.padding(horizontal=5.dp,vertical=3.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceEvenly){
-                IconButton(onClick={openNearby()},modifier=Modifier.size(42.dp)){Icon(painterResource(R.drawable.ic_nearby),"Nearby",tint=MaterialTheme.colorScheme.primary)}
+                IconButton(onClick={openNearby()},modifier=Modifier.size(42.dp)){Icon(painterResource(R.drawable.ic_nearby),tr("Nearby"),tint=MaterialTheme.colorScheme.primary)}
                 facilities.forEach{(type,label,icon)->
-                    Column(Modifier.weight(1f).clickable{openNearby(type)}.padding(vertical=5.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                    Column(Modifier.weight(1f).padding(2.dp).clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.primaryContainer).clickable{openNearby(type)}.padding(vertical=6.dp),horizontalAlignment=Alignment.CenterHorizontally){
                         Icon(painterResource(icon),type,Modifier.size(20.dp),tint=MaterialTheme.colorScheme.primary)
-                        Text(label,style=MaterialTheme.typography.labelSmall,maxLines=1)
+                        Text(tr(label),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onPrimaryContainer,maxLines=1)
                     }
                 }
             }
@@ -854,26 +1294,40 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun MapControl(
+        action:()->Unit,
+        size:androidx.compose.ui.unit.Dp=48.dp,
+        content:@Composable ()->Unit
+    ){
+        FilledTonalIconButton(onClick=action,modifier=Modifier.size(size),shapes=IconButtonDefaults.shapes(),
+            colors=IconButtonDefaults.filledTonalIconButtonColors(containerColor=MaterialTheme.colorScheme.surface,contentColor=MaterialTheme.colorScheme.primary),
+            content=content)
+    }
+
+    @Composable
     private fun RoundControl(label:String,icon:androidx.compose.ui.graphics.vector.ImageVector,action:()->Unit){
-        FilledTonalIconButton(onClick=action,modifier=Modifier.size(48.dp),colors=IconButtonDefaults.filledTonalIconButtonColors(containerColor=MaterialTheme.colorScheme.surface,contentColor=MaterialTheme.colorScheme.primary)){
-            Icon(icon,label)
-        }
+        MapControl(action){Icon(icon,label)}
+    }
+
+    @Composable
+    private fun ZoomOutControl(){
+        MapControl({map.changeZoom(-1)}){Icon(painterResource(R.drawable.ic_zoom_out),"Zoom out")}
     }
 
     @Composable
     private fun QuickMenuPill(){
-        Surface(shape=RoundedCornerShape(28.dp),shadowElevation=4.dp,color=MaterialTheme.colorScheme.surface){
-            Row(verticalAlignment=Alignment.CenterVertically){
+        Surface(Modifier,shape=RoundedCornerShape(28.dp),shadowElevation=4.dp,color=MaterialTheme.colorScheme.surface){
+            Row(Modifier.animateContentSize(spring(stiffness=Spring.StiffnessMediumLow)),verticalAlignment=Alignment.CenterVertically){
                 if(quickMenu){
                     val entries=listOf("R&R" to Icons.Default.Place,"Live Cam" to Icons.Default.PlayArrow,"Traffic" to Icons.Default.Info,"SOS" to Icons.Default.Warning)
                     entries.forEach{(mode,icon)->
                         Column(Modifier.width(54.dp).clickable{quickMenu=false;quickPanel=mode;sheetExpanded=false;if(mode=="R&R")findRest()}.padding(vertical=8.dp),horizontalAlignment=Alignment.CenterHorizontally){
                             Icon(icon,mode,tint=MaterialTheme.colorScheme.primary)
-                            Text(mode,style=MaterialTheme.typography.labelSmall)
+                            Text(tr(mode),style=MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
-                IconButton(onClick={quickMenu=!quickMenu}){Icon(if(quickMenu)Icons.Default.Close else Icons.Default.Menu,"Quick menu")}
+                IconButton(onClick={quickMenu=!quickMenu}){if(quickMenu)Icon(Icons.Default.Close,"Close menu") else Icon(painterResource(R.drawable.ic_menu),"Quick menu",tint=MaterialTheme.colorScheme.primary)}
             }
         }
     }
@@ -892,31 +1346,33 @@ class MainActivity : ComponentActivity() {
             Row(Modifier.align(Alignment.CenterEnd).padding(end=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)){
                 if(quickMenu)QuickMenuPill()else{
                     QuickMenuPill();NearbyControl(44.dp)
-                    RoundControl("Current location",Icons.Default.LocationOn){requestLocation()}
+                    MapControl({requestLocation()}){Icon(painterResource(R.drawable.ic_locate),"Current location")}
                 }
             }
         }else Column(Modifier.align(Alignment.CenterEnd).padding(end=10.dp),horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(6.dp)){
             QuickMenuPill()
-            RoundControl("Current location",Icons.Default.LocationOn){requestLocation()}
-            RoundControl("Zoom in",Icons.Default.Add){cancelCountdown();map.changeZoom(1)}
-            FilledTonalIconButton(onClick={map.changeZoom(-1)},modifier=Modifier.size(44.dp)){Text("−",fontSize=24.sp)}
+            MapControl({requestLocation()}){Icon(painterResource(R.drawable.ic_locate),"Current location")}
+            MapControl({cancelCountdown();map.changeZoom(1)}){Icon(painterResource(R.drawable.ic_zoom_in),"Zoom in")}
+            ZoomOutControl()
         }
         Column(Modifier.align(if(landscape)Alignment.BottomStart else Alignment.BottomCenter).padding(10.dp).fillMaxWidth(fraction),verticalArrangement=Arrangement.spacedBy(5.dp)){
             markerSelected?.let{place->
                 ElevatedCard(Modifier.fillMaxWidth()){Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){
                     Column(Modifier.weight(1f)){Text(place.name,style=MaterialTheme.typography.titleMedium);Text(place.detail,maxLines=1)}
-                    TextButton(onClick={markerSelected=null;selectDestination(place,true)}){Text("Route")}
-                    IconButton(onClick={markerSelected=null}){Icon(Icons.Default.Close,"Close")}
+                    TextButton(onClick={markerSelected=null;selectDestination(place,true)}){Text(tr("Route"))}
+                    IconButton(onClick={markerSelected=null}){Icon(Icons.Default.Close,tr("Close"))}
                 }}
             }
             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 listOf("Home" to home,"Work" to work).forEach{(label,place)->if(place!=null)Surface(shape=RoundedCornerShape(28.dp),shadowElevation=3.dp,color=MaterialTheme.colorScheme.surface,modifier=Modifier.clickable{selectDestination(place,true)}){
-                    Row(Modifier.padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){Icon(if(label=="Home")Icons.Default.Home else Icons.Default.Place,null);Spacer(Modifier.width(8.dp));Text(label)}
+                    Row(Modifier.padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){Icon(if(label=="Home")Icons.Default.Home else Icons.Default.Place,null);Spacer(Modifier.width(8.dp));Text(tr(label))}
                 }}
-                if(savedTrip!=null)AssistChip(onClick={resumeTrip()},label={Text("Resume")})
+                if(savedTrip!=null)AssistChip(onClick={resumeTrip()},label={Text(tr("Resume"))})
             }
-            Surface(Modifier.fillMaxWidth().clickable{openSearch()},shape=RoundedCornerShape(30.dp),shadowElevation=4.dp,color=MaterialTheme.colorScheme.surface){
-                Row(Modifier.padding(horizontal=18.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Search,null,tint=MaterialTheme.colorScheme.primary);Text("Where to?",Modifier.padding(start=14.dp),style=MaterialTheme.typography.titleMedium)}
+            val interactions=remember{androidx.compose.foundation.interaction.MutableInteractionSource()}
+            val pressed by interactions.collectIsPressedAsState()
+            Surface(Modifier.fillMaxWidth().clickable(interactionSource=interactions,indication=LocalIndication.current){openSearch()},shape=RoundedCornerShape(30.dp),shadowElevation=4.dp,color=if(pressed)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,contentColor=MaterialTheme.colorScheme.onSurface){
+                Row(Modifier.padding(horizontal=18.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically){Icon(painterResource(R.drawable.ic_search),null,tint=MaterialTheme.colorScheme.primary);Text(tr("Where to?"),Modifier.weight(1f).padding(start=14.dp),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold);Icon(painterResource(R.drawable.ic_forward),null,tint=MaterialTheme.colorScheme.primary)}
             }
         }
     }
@@ -931,14 +1387,14 @@ class MainActivity : ComponentActivity() {
         val cardMaxHeight=maxHeight*.60f
         ElevatedCard(Modifier.align(if(landscape)Alignment.TopStart else Alignment.TopCenter).padding(top=25.dp,start=10.dp,end=10.dp).fillMaxWidth(fraction)){
             Row(Modifier.padding(8.dp),verticalAlignment=Alignment.CenterVertically){
-                IconButton(onClick={handleBack()}){Icon(Icons.Default.ArrowBack,"Back")}
+                IconButton(onClick={handleBack()}){Icon(Icons.Default.ArrowBack,tr("Back"))}
                 Column(Modifier.weight(1f)){Text(if(assignPlace!=null)"Confirm ${assignPlace}" else "Confirm destination",style=MaterialTheme.typography.titleMedium);Text(place.name,maxLines=2)}
             }
         }
         if(!pinNearbyOpen)Icon(Icons.Default.LocationOn,"Map centre pin",Modifier.align(Alignment.Center).offset(y=(-24).dp).size(48.dp),tint=ComposeColor(0xFF1565C0))
         Column(Modifier.align(Alignment.CenterEnd).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             RoundControl("Zoom in",Icons.Default.Add){map.changeZoom(1)}
-            FilledTonalIconButton(onClick={map.changeZoom(-1)},modifier=Modifier.size(48.dp)){Text("−",fontSize=24.sp)}
+            ZoomOutControl()
         }
         ElevatedCard(Modifier.align(if(landscape)Alignment.BottomStart else Alignment.BottomCenter).padding(10.dp).fillMaxWidth(fraction)){
             Column(Modifier.heightIn(max=cardMaxHeight).verticalScroll(rememberScrollState()).padding(12.dp)){
@@ -957,7 +1413,7 @@ class MainActivity : ComponentActivity() {
         }
         if(pinNearbyOpen)Surface(Modifier.align(if(landscape)Alignment.CenterStart else Alignment.BottomCenter).fillMaxWidth(if(landscape).52f else 1f).fillMaxHeight(if(landscape)1f else .72f),shape=RoundedCornerShape(topStart=28.dp,topEnd=28.dp),shadowElevation=6.dp){
             Column(Modifier.fillMaxSize().padding(16.dp)){
-                Row(verticalAlignment=Alignment.CenterVertically){Text("Nearby addresses & places",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium);IconButton(onClick={pinNearbyOpen=false}){Icon(Icons.Default.Close,"Close")}}
+                Row(verticalAlignment=Alignment.CenterVertically){Text("Nearby addresses & places",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium);IconButton(onClick={pinNearbyOpen=false}){Icon(Icons.Default.Close,tr("Close"))}}
                 OutlinedTextField(pinNearbyQuery,{pinNearbyQuery=it},singleLine=true,placeholder={Text("Name, lot, address")},modifier=Modifier.fillMaxWidth())
                 Row(verticalAlignment=Alignment.CenterVertically){Text(pinNearbyStatus,Modifier.weight(1f),style=MaterialTheme.typography.labelSmall);TextButton(onClick={searchPinArea()}){Text(if(pinNearbyQuery.isBlank())"Refresh" else "Find in area")}}
                 val filter=pinNearbyQuery.trim()
@@ -993,14 +1449,21 @@ class MainActivity : ComponentActivity() {
                     Text("${(routeDurationSeconds/60).roundToInt().coerceAtLeast(1)} min",style=if(compact)MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
                     Text("${number(routeLengthKm,1)} km · driving estimate",style=MaterialTheme.typography.bodyMedium)
                     viaStop?.let{Text("Via ${it.name} · $stopEstimate",style=MaterialTheme.typography.labelSmall)}
-                    Text("No live traffic",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tr("No live traffic"),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     if(routeOriginApproximate)Text("Estimated from approximate location. Guidance waits for precise GPS.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.error)
                 }
-                FilledTonalIconButton(onClick={selected?.let{beginPin(it,"RoutePreview")}},modifier=Modifier.size(44.dp)){Icon(Icons.Default.Edit,"Adjust pin")}
-                FilledTonalIconButton(onClick={cancelCountdown();routeStepsOpen=true},modifier=Modifier.size(44.dp)){Icon(Icons.Default.List,"Route steps")}
+                FilledTonalIconButton(onClick={selected?.let{beginPin(it,"RoutePreview")}},modifier=Modifier.size(44.dp)){Icon(Icons.Default.Edit,tr("Adjust pin"))}
+                FilledTonalIconButton(onClick={cancelCountdown();routeStepsOpen=true},modifier=Modifier.size(44.dp)){Icon(Icons.Default.List,tr("Route steps"))}
             }
             if(routeOptions.size>1)Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                routeOptions.forEachIndexed{index,option->FilterChip(selected=index==activeOption,onClick={cancelCountdown();activeOption=index;applyOption(option);fitRoute()},label={Text("${(option.seconds/60).roundToInt()} min · ${number(option.km,1)} km")})}
+                routeOptions.forEachIndexed{index,option->FilterChip(selected=index==activeOption,onClick={cancelCountdown();activeOption=index;applyOption(option);fitRoute()},label={
+                    val role=when {
+                        index==usualIndex -> "Usual route · "
+                        index==fastestIndex -> "Fastest · "
+                        else -> ""
+                    }
+                    Text(role+"${(option.seconds/60).roundToInt()} min · ${number(option.km,1)} km")
+                })}
             }
         }
     }
@@ -1009,8 +1472,8 @@ class MainActivity : ComponentActivity() {
     private fun PreviewActions(compact:Boolean){
         HorizontalDivider()
         Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
-            if(countdown!=null)TextButton(onClick={cancelCountdown()}){Text("Pause")}
-            Button(onClick={cancelCountdown();startGuidance()},modifier=Modifier.weight(1f).height(if(compact)42.dp else 48.dp),shape=RoundedCornerShape(25.dp)){
+            if(countdown!=null)TextButton(onClick={cancelCountdown()}){Text(tr("Pause"))}
+            Button(onClick={cancelCountdown();startGuidance()},modifier=Modifier.weight(1f).height(if(compact)42.dp else 48.dp),shapes=ButtonDefaults.shapes()){
                 Icon(Icons.Default.PlayArrow,null,Modifier.size(19.dp));Spacer(Modifier.width(6.dp));Text(countdown?.let{"Start navigation ($it)"}?:"Start navigation",maxLines=1,style=MaterialTheme.typography.labelLarge)
             }
         }
@@ -1044,7 +1507,7 @@ class MainActivity : ComponentActivity() {
             Column(Modifier.align(Alignment.CenterEnd).padding(8.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
                 RoundControl("Fit route",Icons.Default.Place){cancelCountdown();fitRoute()}
                 RoundControl("Zoom in",Icons.Default.Add){map.changeZoom(1)}
-                FilledTonalIconButton(onClick={map.changeZoom(-1)},modifier=Modifier.size(48.dp)){Text("−",fontSize=24.sp)}
+                ZoomOutControl()
             }
         }
     }
@@ -1059,7 +1522,7 @@ class MainActivity : ComponentActivity() {
                 if(alert==NavAlert.REROUTING)CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp,color=ComposeColor.White)
                 else Box(Modifier.size(11.dp).alpha(if(flashing)pulse else 1f).background(
                     if(alert==NavAlert.GPS_LOST||alert==NavAlert.NETWORK)ComposeColor(0xFFFFB4A9)else ComposeColor(0xFFFFD77C),RoundedCornerShape(50)))
-                Text(alert.title,style=MaterialTheme.typography.labelLarge,color=ComposeColor.White)
+                Text(tr(alert.title),style=MaterialTheme.typography.labelLarge,color=ComposeColor.White)
             }
         }
     }
@@ -1068,9 +1531,9 @@ class MainActivity : ComponentActivity() {
     private fun GuidanceButtons(compact:Boolean){
         val size=if(compact)44.dp else 48.dp
         NearbyControl(size)
-        FilledTonalIconButton(onClick={guidanceFollow=true;overviewButton.text="Overview";lastGuidanceLocation?.let{followCamera(it,true)}},modifier=Modifier.size(size),colors=IconButtonDefaults.filledTonalIconButtonColors(containerColor=MaterialTheme.colorScheme.surface,contentColor=MaterialTheme.colorScheme.primary)){Icon(Icons.Default.LocationOn,"Follow position")}
-        if(navAlert!=NavAlert.NONE)FilledTonalIconButton(onClick={requestGuidanceRoute()},modifier=Modifier.size(size),colors=IconButtonDefaults.filledTonalIconButtonColors(containerColor=MaterialTheme.colorScheme.surface,contentColor=MaterialTheme.colorScheme.primary)){Icon(Icons.Default.Refresh,"Recalculate")}
-        FilledTonalIconButton(onClick={toggleVoice()},modifier=Modifier.size(size),colors=IconButtonDefaults.filledTonalIconButtonColors(containerColor=MaterialTheme.colorScheme.surface,contentColor=MaterialTheme.colorScheme.primary)){
+        MapControl({guidanceFollow=true;overviewButton.text="Overview";lastGuidanceLocation?.let{followCamera(it,true)}},size){Icon(Icons.Default.LocationOn,"Follow position")}
+        if(navAlert!=NavAlert.NONE)MapControl({requestGuidanceRoute()},size){Icon(Icons.Default.Refresh,"Recalculate")}
+        FilledTonalIconToggleButton(checked=voiceEnabled,onCheckedChange={toggleVoice()},modifier=Modifier.size(size),shapes=IconButtonDefaults.toggleableShapes(),colors=IconButtonDefaults.filledTonalIconToggleButtonColors(containerColor=MaterialTheme.colorScheme.surface,contentColor=MaterialTheme.colorScheme.primary,checkedContainerColor=MaterialTheme.colorScheme.primaryContainer,checkedContentColor=MaterialTheme.colorScheme.onPrimaryContainer)){
             Icon(painterResource(if(voiceEnabled)R.drawable.ic_voice_on else R.drawable.ic_voice_off),if(voiceEnabled)"Mute navigation voice" else "Enable navigation voice")
         }
     }
@@ -1095,7 +1558,11 @@ class MainActivity : ComponentActivity() {
                     Row(Modifier.padding(start=9.dp,end=6.dp,top=4.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically){
                         Text(if(turn.intervalKm>=1)"${number(turn.intervalKm,1)} km" else "${(turn.intervalKm*1000).roundToInt()} m",style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold,maxLines=1)
                         Spacer(Modifier.width(3.dp))
-                        ManeuverBadge(turn.symbol,turn.exit,if(compact)22.dp else 24.dp)
+                        ManeuverBadge(turn.symbol,0,if(compact)22.dp else 24.dp)
+                        if(turn.exit>0)Surface(Modifier.padding(start=3.dp),shape=androidx.compose.foundation.shape.CircleShape,
+                            color=ComposeColor.White,contentColor=ComposeColor(0xFF15464B)){
+                            Text(turn.exit.toString(),Modifier.padding(horizontal=5.dp,vertical=1.dp),style=MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }
@@ -1105,6 +1572,18 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun GuidanceStack(compact:Boolean){
         Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(5.dp)){
+            val mark=arrivalMark
+            if(mark!=null){
+                Surface(Modifier.fillMaxWidth().clickable{arrivalDetails=mark},shape=RoundedCornerShape(18.dp),
+                    color=ComposeColor(0xFF126650),contentColor=ComposeColor.White){
+                    Row(Modifier.padding(horizontal=10.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
+                        Text("⚑  "+tr("Arrived")+" · "+mark.name,Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
+                        TextButton(onClick={openNearby("Parking")},colors=ButtonDefaults.textButtonColors(contentColor=ComposeColor.White)){
+                            Text(tr(if(compact)"Parking" else "Find parking"))
+                        }
+                    }
+                }
+            }
             GuidanceInstructions(compact)
             TurnPreviewStrip(compact)
         }
@@ -1113,7 +1592,8 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun GuidanceInstructions(compact:Boolean){
         val alert=navAlert
-        Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(22.dp),color=ComposeColor(alert.tint),contentColor=ComposeColor.White,shadowElevation=2.dp){
+        val guidanceColor by animateColorAsState(ComposeColor(alert.tint),tween(180),label="guidance status")
+        Surface(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.extraLarge,color=guidanceColor,contentColor=ComposeColor.White,shadowElevation=2.dp){
             Column(Modifier.clickable{routeStepsOpen=true}.padding(horizontal=10.dp,vertical=if(compact)7.dp else 10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
                 if(alert==NavAlert.NONE){
                     Row(verticalAlignment=Alignment.CenterVertically){
@@ -1123,8 +1603,8 @@ class MainActivity : ComponentActivity() {
                             Surface(Modifier.padding(start=4.dp).size(if(compact)32.dp else 38.dp).alpha(pulse),shape=androidx.compose.foundation.shape.CircleShape,color=if(insideRoundabout)ComposeColor(0xFFFFCD65)else ComposeColor.White.copy(alpha=.18f),contentColor=if(insideRoundabout)ComposeColor(0xFF493000)else ComposeColor.White){Box(contentAlignment=Alignment.Center){Text("$count",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)}}
                         }
                         Column(Modifier.weight(1f).padding(start=7.dp)){
-                            Text(instructionDistance.text,style=if(compact)MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold,maxLines=1)
-                            Text(guidanceLabel.text,style=if(compact)MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,maxLines=if(compact)2 else 3,overflow=TextOverflow.Ellipsis)
+                            Text(tr(instructionDistance.text),style=if(compact)MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold,maxLines=1)
+                            Text(Language.instruction(uiLanguage(),guidanceLabel.text),style=if(compact)MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,maxLines=if(compact)2 else 3,overflow=TextOverflow.Ellipsis)
                         }
                         if(calls.active){val pulse by rememberInfiniteTransition(label="call").animateFloat(.45f,1f,infiniteRepeatable(tween(900),RepeatMode.Reverse),label="call lamp");Icon(Icons.Default.Call,if(calls.state==CallMonitor.State.RINGING)"Incoming call" else "Call in progress",Modifier.size(20.dp).alpha(if(calls.state==CallMonitor.State.RINGING)pulse else 1f))}
                     }
@@ -1132,13 +1612,22 @@ class MainActivity : ComponentActivity() {
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically){
                             if(roadReference.isNotBlank())Surface(shape=RoundedCornerShape(7.dp),color=ComposeColor(0xFFFFD569),contentColor=ComposeColor(0xFF352600)){Text(roadReference,Modifier.widthIn(max=100.dp).padding(horizontal=6.dp,vertical=3.dp),style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)}
                             if(roadExit.isNotBlank())Surface(shape=RoundedCornerShape(7.dp),color=ComposeColor.White,contentColor=ComposeColor(0xFF15464B)){Text("Exit $roadExit",Modifier.widthIn(max=105.dp).padding(horizontal=6.dp,vertical=3.dp),style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)}
-                            if(roadDestination.isNotBlank())Text(roadDestination,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            if(roadDestination.isNotBlank())Text(tr(roadDestination),Modifier.weight(1f),style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
                         }
                     }
                     if(laneHints.isNotEmpty()&&laneHints.size<=8){
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(3.dp)){
-                            laneHints.forEach{lane->Surface(Modifier.weight(1f),shape=RoundedCornerShape(7.dp),color=if(lane.valid)ComposeColor(0xFF29877A)else ComposeColor.White.copy(alpha=.07f),contentColor=ComposeColor.White){
-                                Row(Modifier.padding(vertical=3.dp).alpha(if(lane.valid)1f else .42f),horizontalArrangement=Arrangement.Center){lane.arrows.take(3).forEach{symbol->ManeuverArrow(symbol,Modifier.size(if(lane.arrows.size>1)14.dp else 23.dp))}}
+                            laneHints.forEach{lane->Surface(Modifier.weight(1f).height(32.dp),shape=RoundedCornerShape(7.dp),color=if(lane.valid)ComposeColor(0xFF29877A)else ComposeColor.White.copy(alpha=.07f),contentColor=ComposeColor.White){
+                                Row(Modifier.fillMaxSize().alpha(if(lane.valid)1f else .42f),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
+                                    val arrows=lane.arrows
+                                    val fork=when {
+                                        arrows.size==2 && "↑" in arrows && "↱" in arrows -> "fork-right"
+                                        arrows.size==2 && "↑" in arrows && "↰" in arrows -> "fork-left"
+                                        else -> null
+                                    }
+                                    if(fork!=null)ManeuverArrow(fork,Modifier.size(24.dp))
+                                    else arrows.take(3).forEach{symbol->ManeuverArrow(symbol,Modifier.size(if(arrows.size>1)16.dp else 23.dp))}
+                                }
                             }}
                         }
                     }
@@ -1146,7 +1635,7 @@ class MainActivity : ComponentActivity() {
                 }else{
                     Row(verticalAlignment=Alignment.CenterVertically){
                         ManeuverArrow(turnIcon.text,Modifier.size(if(compact)36.dp else 46.dp))
-                        Column(Modifier.weight(1f).padding(start=8.dp)){Text(alert.title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold);Text(alert.detail,style=MaterialTheme.typography.bodySmall,maxLines=2,overflow=TextOverflow.Ellipsis)}
+                        Column(Modifier.weight(1f).padding(start=8.dp)){Text(tr(alert.title),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold);Text(tr(alert.detail),style=MaterialTheme.typography.bodySmall,maxLines=2,overflow=TextOverflow.Ellipsis)}
                         if(calls.active)Icon(Icons.Default.Call,"Call in progress",Modifier.size(19.dp))
                         SignalLamp(alert)
                     }
@@ -1166,18 +1655,27 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun TripControls(compact:Boolean,landscape:Boolean){
         Column(Modifier.fillMaxWidth().padding(horizontal=7.dp,vertical=4.dp)){
+            if(arrivalMark==null && viaStop==null && queuedStops.isEmpty() && selected!=null)
+                TextButton(onClick={markArrival()},modifier=Modifier.align(Alignment.CenterHorizontally)){Text(tr("Mark arrived"))}
             viaStop?.let{stop->Row(Modifier.fillMaxWidth().padding(horizontal=5.dp),verticalAlignment=Alignment.CenterVertically){
                 Column(Modifier.weight(1f)){Text("Via ${stop.name}",style=MaterialTheme.typography.labelLarge,maxLines=1,overflow=TextOverflow.Ellipsis);if(!compact)Text(stopEstimate.ifBlank{"Then ${selected?.name.orEmpty()}"},style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)}
-                TextButton(onClick={continueTrip()}){Text(if(stopArrived)"Continue" else "Skip")}
+                TextButton(onClick={continueTrip()}){Text(tr(if(stopArrived)"Continue" else "Skip"))}
             }}
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                FilledTonalIconButton(onClick={completeTrip()},modifier=Modifier.size(44.dp),colors=IconButtonDefaults.filledTonalIconButtonColors(containerColor=ComposeColor(0xFFFFE5E3),contentColor=ComposeColor(0xFFA32C2C))){Icon(if(instructionDistance.text=="Arriving")Icons.Default.Check else Icons.Default.Close,if(instructionDistance.text=="Arriving")"Finish trip" else "End navigation")}
-                if(!landscape)Box(Modifier.padding(horizontal=5.dp)){SpeedReadout()}
+                FilledTonalIconButton(onClick={finishRequested()},modifier=Modifier.size(44.dp),colors=IconButtonDefaults.filledTonalIconButtonColors(containerColor=ComposeColor(0xFFFFE5E3),contentColor=ComposeColor(0xFFA32C2C))){Icon(Icons.Default.Close,tr("End navigation"))}
+                IconButton(onClick={openChange()}){Icon(Icons.Default.Add,tr("Change route"))}
+                if(!landscape || arrivalMark!=null)Box(Modifier.padding(horizontal=5.dp)){SpeedReadout()}
+                if(arrivalMark!=null){
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick={openNearby("Parking")}){Icon(painterResource(R.drawable.ic_parking),tr("Find parking"))}
+                    IconButton(onClick={liveSummary=true}){Icon(Icons.Default.Info,tr("Trip information"))}
+                }else{
                 Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
                     Text(if(navAlert==NavAlert.NONE)etaLabel.text else "—",style=if(compact)MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold,maxLines=1)
-                    Text(if(navAlert!=NavAlert.NONE)"Waiting for guidance" else guidanceDistance.text,style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(if(navAlert!=NavAlert.NONE)tr("Waiting for guidance") else guidanceDistance.text,style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
-                FilledTonalIconButton(onClick={toggleOverview()},modifier=Modifier.size(44.dp)){Icon(painterResource(if(guidanceFollow)R.drawable.ic_overview else R.drawable.ic_follow),if(guidanceFollow)"Route overview" else "Follow driving view")}
+                FilledTonalIconToggleButton(checked=!guidanceFollow,onCheckedChange={toggleOverview()},modifier=Modifier.size(44.dp),shapes=IconButtonDefaults.toggleableShapes()){Icon(painterResource(if(guidanceFollow)R.drawable.ic_overview else R.drawable.ic_follow),if(guidanceFollow)"Route overview" else "Follow driving view")}
+                }
             }
         }
     }
@@ -1187,7 +1685,10 @@ class MainActivity : ComponentActivity() {
         BoxWithConstraints(Modifier.fillMaxSize()){
             val landscape=maxWidth>=520.dp&&maxWidth>maxHeight
             val compact=maxHeight<380.dp
-            val panelWidth=(maxWidth*.35f).coerceIn(220.dp,360.dp)
+            val panelWidth=(maxWidth*.35f).coerceIn(if(arrivalMark!=null)252.dp else 220.dp,360.dp)
+            if(maxHeight>=380.dp && !quickMenu && quickPanel==null && !routeStepsOpen)fuelHint?.let{
+                FuelBadge(it,Modifier.align(Alignment.CenterStart).padding(start=if(landscape)panelWidth+18.dp else 10.dp))
+            }
             val verticalRail=maxHeight>=285.dp
             val density=LocalDensity.current
             val margin=with(density){8.dp.roundToPx()}
@@ -1201,7 +1702,7 @@ class MainActivity : ComponentActivity() {
                     QuickMenuPill()
                     if(!quickMenu){if(verticalRail)GuidanceButtons(true)else Row(horizontalArrangement=Arrangement.spacedBy(3.dp)){GuidanceButtons(true)}}
                 }
-                Surface(Modifier.align(Alignment.BottomStart).padding(start=panelWidth+18.dp,bottom=12.dp),shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=3.dp){Box(Modifier.padding(horizontal=14.dp,vertical=5.dp)){SpeedReadout()}}
+                if(arrivalMark==null)Surface(Modifier.align(Alignment.BottomStart).padding(start=panelWidth+18.dp,bottom=12.dp),shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=3.dp){Box(Modifier.padding(horizontal=14.dp,vertical=5.dp)){SpeedReadout()}}
             }else{
                 Box(Modifier.align(Alignment.TopCenter).padding(top=24.dp,start=8.dp,end=8.dp).fillMaxWidth().onSizeChanged{size->map.setDrivingInsets(top=size.height+topMargin,left=0)}){GuidanceStack(compact)}
                 if(compact)Row(Modifier.align(Alignment.CenterEnd).padding(end=8.dp),horizontalArrangement=Arrangement.spacedBy(3.dp),verticalAlignment=Alignment.CenterVertically){QuickMenuPill();if(!quickMenu)GuidanceButtons(true)}
@@ -1212,23 +1713,75 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun BoxScope.ArrivalOverlay(summary:ArrivalSummary){
-        LaunchedEffect(summary){if(summary.automatic){delay(8000);if(arrivalSummary==summary)arrivalSummary=null}}
+    private fun HistoryOverlay(){
+        var deletion by remember { mutableStateOf<String?>(null) }
+        Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.surface){
+            Column(Modifier.padding(16.dp)){
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    IconButton(onClick={historyOpen=false}){Icon(Icons.Default.ArrowBack,tr("Back"))}
+                    Text(tr("Trip history"),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                    if(!historyBusy && history.isNotEmpty())TextButton(onClick={deletion=""}){Text("Clear all")}
+                }
+                Text("Saved on this device · Last 100 trips",style=MaterialTheme.typography.labelMedium)
+                if(historyBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
+                else if(history.isEmpty())Text("No recorded trips yet.",Modifier.padding(16.dp))
+                LazyColumn(state=historyScroll,verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    items(if(historyBusy)emptyList() else history,key={it.id}){trip->
+                        ListItem(
+                            headlineContent={Text(trip.destination,fontWeight=FontWeight.Bold)},
+                            supportingContent={Text("${tr(trip.title)}\n${trip.timeRange}\n${trip.duration} · ${number(trip.distanceKm,1)} km")},
+                            trailingContent={IconButton(onClick={deletion=trip.id}){Icon(Icons.Default.Delete,"Delete trip")}},
+                            modifier=Modifier.clickable{showSummary(trip)})
+                    }
+                }
+            }
+        }
+        deletion?.let { id ->
+            AlertDialog(onDismissRequest={deletion=null},
+                title={Text(if(id.isEmpty())"Delete all trips?" else "Delete this trip?")},
+                confirmButton={TextButton(onClick={updateHistory { records -> if(id.isEmpty()) emptyList() else records.filterNot{it.id==id} };deletion=null}){Text(tr("Delete"))}},
+                dismissButton={TextButton(onClick={deletion=null}){Text(tr("Cancel"))}})
+        }
+    }
+
+    @Composable
+    private fun BoxScope.ArrivalOverlay(summary:TripSummary,live:Boolean=false){
+        var expanded by remember(live,summary.arrival){mutableStateOf(true)}
         BoxWithConstraints(Modifier.fillMaxSize()){
             val landscape=maxWidth>=520.dp&&maxWidth>maxHeight
-            Surface(Modifier.align(if(landscape)Alignment.CenterStart else Alignment.BottomCenter).padding(12.dp).fillMaxWidth(if(landscape).40f else 1f),shape=RoundedCornerShape(28.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=8.dp){
-                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            Surface(Modifier.align(if(landscape)Alignment.CenterStart else Alignment.BottomCenter).padding(12.dp).fillMaxWidth(if(landscape).43f else 1f),shape=RoundedCornerShape(28.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=8.dp){
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                     Row(verticalAlignment=Alignment.CenterVertically){
-                        Surface(shape=androidx.compose.foundation.shape.CircleShape,color=ComposeColor(0xFF17745F),contentColor=ComposeColor.White){Box(Modifier.size(46.dp),contentAlignment=Alignment.Center){Icon(Icons.Default.Check,"Arrived",Modifier.size(30.dp))}}
-                        Column(Modifier.weight(1f).padding(start=12.dp)){Text("Trip complete",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold);Text(summary.destination,style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)}
-                        IconButton(onClick={arrivalSummary=null}){Icon(Icons.Default.Close,"Dismiss trip summary")}
+                        Surface(shape=androidx.compose.foundation.shape.CircleShape,color=if(summary.arrived)ComposeColor(0xFF17745F) else ComposeColor(0xFF96551E),contentColor=ComposeColor.White){Box(Modifier.size(46.dp),contentAlignment=Alignment.Center){Icon(if(summary.arrived)Icons.Default.Check else Icons.Default.Close,summary.title,Modifier.size(30.dp))}}
+                        Column(Modifier.weight(1f).padding(start=12.dp)){Text(tr(if(live)"Arrived" else summary.title),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold);Text(summary.destination,style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)}
+                        IconButton(onClick={expanded=!expanded}){Icon(if(expanded)Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,"Toggle trip details")}
+                        IconButton(onClick={if(live)liveSummary=false else showSummary(null)}){Icon(Icons.Default.Close,"Dismiss trip summary")}
                     }
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        listOf("${summary.minutes} min" to "Trip time","${number(summary.distanceKm,1)} km" to "Tracked",summary.arrivedAt to "Arrived").forEach{(value,label)->
-                            Surface(Modifier.weight(1f),shape=RoundedCornerShape(15.dp),color=MaterialTheme.colorScheme.surfaceVariant){Column(Modifier.padding(8.dp),horizontalAlignment=Alignment.CenterHorizontally){Text(value,style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.Bold,maxLines=1);Text(label,style=MaterialTheme.typography.labelSmall)}}
+                    if(expanded) {
+                    if(!live)summary.arrival?.let{mark->
+                        Text("⚑  "+tr("Arrived")+" · "+mark.displayTime,Modifier.clickable{arrivalDetails=mark},
+                            color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelLarge)
+                    }
+                    if(!summary.crossesMidnight)Text(summary.date,style=MaterialTheme.typography.labelMedium)
+                    val milestone=if(live)summary.arrival else null
+                    val elapsed=milestone?.let{mark->summary.started?.let{(mark.time-it).coerceAtLeast(0)/1000}}
+                    val duration=if(elapsed==null)summary.duration else if(elapsed<60)"$elapsed sec" else "${elapsed/60} min"
+                    val values=listOf(summary.startTime to "Started",(if(live)summary.arrival?.displayTime.orEmpty() else summary.time) to (if(live)"Arrived" else "Ended"),
+                        duration to "Trip time","${number(milestone?.km?:summary.distanceKm,1)} km" to "Tracked")
+                    values.chunked(2).forEachIndexed { row, pair ->
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            pair.forEachIndexed { column,(value,label) ->
+                                Surface(Modifier.weight(1f),shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.secondaryContainer){
+                                    Column(Modifier.padding(6.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                                        Text(value,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+                                        if(row==0 && summary.crossesMidnight)Text(if(column==0)summary.startDate else summary.date,style=MaterialTheme.typography.labelSmall)
+                                        Text(tr(label),style=MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
                         }
                     }
-                    Button(onClick={arrivalSummary=null},modifier=Modifier.fillMaxWidth()){Text("Done")}
+                    }
                 }
             }
         }
@@ -1240,8 +1793,8 @@ class MainActivity : ComponentActivity() {
         BoxWithConstraints(Modifier.fillMaxSize()){
         val landscape=maxWidth>=520.dp&&maxWidth>maxHeight
         val compact=maxHeight<360.dp
-        Surface(Modifier.align(if(landscape)Alignment.CenterStart else Alignment.BottomCenter).fillMaxWidth(if(landscape).56f else 1f).fillMaxHeight(if(landscape)1f else if(compact).85f else if(mode=="Navigation") .73f else if(sheetExpanded) .78f else .48f),
-            shape=RoundedCornerShape(topStart=28.dp,topEnd=28.dp),tonalElevation=3.dp,shadowElevation=6.dp){
+        Surface(Modifier.align(if(landscape)Alignment.CenterStart else Alignment.BottomCenter).fillMaxWidth(if(landscape).56f else 1f).fillMaxHeight(if(landscape)1f else if(compact && mode!="Nearby").85f else if(mode=="Navigation") .73f else if(sheetExpanded) .78f else .48f),
+            shape=if(landscape)MaterialTheme.shapes.extraLarge else RoundedCornerShape(topStart=30.dp,topEnd=30.dp),color=MaterialTheme.colorScheme.surfaceContainerLow,tonalElevation=0.dp,shadowElevation=6.dp){
             Column(Modifier.fillMaxSize()){
                 Box(Modifier.fillMaxWidth().height(24.dp).pointerInput(Unit){
                     detectVerticalDragGestures{change,amount->change.consume();if(amount < -6)sheetExpanded=true else if(amount>6){
@@ -1249,9 +1802,9 @@ class MainActivity : ComponentActivity() {
                     }}
                 },contentAlignment=Alignment.Center){Box(Modifier.width(42.dp).height(4.dp).background(MaterialTheme.colorScheme.outlineVariant,RoundedCornerShape(4.dp))) }
                 Row(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
-                    Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
+                    Text(tr(title),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
                     if(mode!="Navigation")IconButton(onClick={sheetExpanded=!sheetExpanded}){Icon(if(sheetExpanded)Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,"Resize panel")}
-                    IconButton(onClick={sheetExpanded=false;if(whileDriving)quickPanel=null else if(mode=="Navigation"){discardTrip();showMode(plannerReturnMode)}else showMode("Map")}){Icon(Icons.Default.Close,"Close")}
+                    IconButton(onClick={sheetExpanded=false;if(whileDriving)quickPanel=null else if(mode=="Navigation"){discardTrip();showMode(plannerReturnMode)}else showMode("Map")}){Icon(Icons.Default.Close,tr("Close"))}
                 }
                 when(mode){
                     "Navigation"->Planner()
@@ -1300,9 +1853,9 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(clearSearchFocus){if(clearSearchFocus>0){focus.clearFocus();keyboard?.hide();clearSearchFocus=0}}
         Column(Modifier.fillMaxSize().imePadding().padding(horizontal=16.dp)){
             Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
-                IconButton(onClick={handleBack()}){Icon(Icons.Default.ArrowBack,"Back")}
-                OutlinedTextField(value=searchDraft,onValueChange={editSearch(it)},singleLine=true,placeholder={Text(assignPlace?.let{"Search for $it"}?:"Where to?")},leadingIcon={Icon(Icons.Default.Search,null)},trailingIcon={if(searchDraft.isNotBlank())IconButton(onClick={editSearch("")}){Icon(Icons.Default.Clear,"Clear search")}},keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={focus.clearFocus();keyboard?.hide();if(selected==null)searchPlaces(searchDraft)}),shape=RoundedCornerShape(28.dp),modifier=Modifier.weight(1f).focusRequester(requester).onFocusChanged{searchFocused=it.isFocused})
-                IconButton(onClick={focus.clearFocus();keyboard?.hide();quickPanel="Settings";sheetExpanded=true}){Icon(Icons.Default.Settings,"Settings")}
+                IconButton(onClick={handleBack()}){Icon(Icons.Default.ArrowBack,tr("Back"))}
+                OutlinedTextField(value=searchDraft,onValueChange={editSearch(it)},singleLine=true,placeholder={Text(assignPlace?.let{"Search for $it"}?:tr("Where to?"))},leadingIcon={Icon(Icons.Default.Search,null)},trailingIcon={if(searchDraft.isNotBlank())IconButton(onClick={editSearch("")}){Icon(Icons.Default.Clear,"Clear search")}},keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={focus.clearFocus();keyboard?.hide();if(selected==null)searchPlaces(searchDraft)}),shape=MaterialTheme.shapes.extraLarge,colors=OutlinedTextFieldDefaults.colors(unfocusedContainerColor=MaterialTheme.colorScheme.surfaceContainerHigh,focusedContainerColor=MaterialTheme.colorScheme.surfaceContainerHigh,unfocusedBorderColor=ComposeColor.Transparent),modifier=Modifier.weight(1f).focusRequester(requester).onFocusChanged{searchFocused=it.isFocused})
+                IconButton(onClick={focus.clearFocus();keyboard?.hide();quickPanel="Settings";sheetExpanded=true}){Icon(painterResource(R.drawable.ic_settings),tr("Settings"))}
             }
             if(!imeVisible && (!freshLocation() || gpsAccuracy>40)){
                 Row(verticalAlignment=Alignment.CenterVertically){
@@ -1313,55 +1866,57 @@ class MainActivity : ComponentActivity() {
             }
             if(searchDraft.isNotBlank() && selected==null && directPlace(searchDraft)==null){
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    FilterChip(nearbyPreference,{nearbyPreference=true;getPreferences(MODE_PRIVATE).edit().putBoolean("nearbyPreference",true).apply();searchPlaces(searchDraft,force=true)},label={Text("Nearby first")})
-                    FilterChip(!nearbyPreference,{nearbyPreference=false;getPreferences(MODE_PRIVATE).edit().putBoolean("nearbyPreference",false).apply();searchPlaces(searchDraft,force=true)},label={Text("Malaysia")})
-                    if(PlaceSearch.address(searchDraft)!=null)TextButton(onClick={focus.clearFocus();keyboard?.hide();searchPlaces(searchDraft,detailed=true,force=true)},enabled=!searchBusy){Text("Exact address")}
+                    Text(tr(if(availablePlanningLocation())"Nearby first" else "Best match"),style=MaterialTheme.typography.labelMedium)
+                    if(PlaceSearch.address(searchDraft)!=null)TextButton(onClick={focus.clearFocus();keyboard?.hide();searchPlaces(searchDraft,detailed=true,force=true)},enabled=!searchBusy){Text(tr("Exact address"))}
                 }
             }
-            if(searchBusy||routeBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
-            LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(bottom=15.dp)){
+            if(searchBusy||routeBusy)LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+            LazyColumn(Modifier.weight(1f),state=plannerScroll,contentPadding=PaddingValues(bottom=15.dp)){
                 selected?.let{place->item{ElevatedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){
                     Text(place.name,style=MaterialTheme.typography.titleMedium);Text(routeSummary.ifBlank{"Preparing route"})
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        if(!routeBusy && !pendingLocation && map.route.isEmpty())TextButton(onClick={calculateRoute(place)}){Text("Retry route")}
-                        TextButton(onClick={beginPin(place,"Navigation")}){Text("View on map")}
+                        if(!routeBusy && !pendingLocation && map.route.isEmpty())TextButton(onClick={calculateRoute(place)}){Text(tr("Retry route"))}
+                        TextButton(onClick={beginPin(place,"Navigation")}){Text(tr("View on map"))}
                     }
-                    if(map.route.isNotEmpty())TextButton(onClick={showMode("RoutePreview");fitRoute()}){Text("Preview")}
+                    if(map.route.isNotEmpty())TextButton(onClick={showMode("RoutePreview");fitRoute()}){Text(tr("Preview"))}
                 }}}}
                 if(searchDraft.isBlank() && assignPlace==null){
-                    if(savedTrip!=null)item{ListItem(headlineContent={Text("Resume trip")},supportingContent={Text(savedTrip?.name.orEmpty())},modifier=Modifier.clickable{resumeTrip()})}
+                    if(savedTrip!=null)item{ListItem(headlineContent={Text(tr("Resume trip"))},supportingContent={Text(savedTrip?.name.orEmpty())},modifier=Modifier.clickable{resumeTrip()})}
                     items(listOf("Home" to home,"Work" to work)){(slot,place)->
                         var menu by remember{mutableStateOf(false)}
-                        ListItem(headlineContent={Text(place?.name?:"Set $slot")},supportingContent={Text(slot)},leadingContent={Icon(if(slot=="Home")Icons.Default.Home else Icons.Default.Place,null)},trailingContent={
+                        ListItem(headlineContent={Text(place?.name?:"Set $slot")},supportingContent={Text(tr(slot))},leadingContent={Icon(if(slot=="Home")Icons.Default.Home else Icons.Default.Place,null)},trailingContent={
                             if(place!=null)Box{IconButton(onClick={menu=true}){Icon(Icons.Default.MoreVert,"Manage $slot")}
                                 DropdownMenu(menu,{menu=false}){
-                                    DropdownMenuItem(text={Text(if(place.autoEnd)"Auto-end on arrival · On" else "Auto-end on arrival · Off")},onClick={menu=false;toggleSavedAutoEnd(slot,place)})
+                                    HabitMenu(place){menu=false}
                                     DropdownMenuItem(text={Text("Change address")},onClick={menu=false;openSearch(slot)})
-                                    DropdownMenuItem(text={Text("Adjust pin")},onClick={menu=false;assignPlace=slot;beginPin(place)})
-                                    DropdownMenuItem(text={Text("Remove")},onClick={menu=false;if(slot=="Home")home=null else work=null;writePlaces(slot,emptyList());refreshMarkers()})
+                                    DropdownMenuItem(text={Text(tr("Adjust pin"))},onClick={menu=false;assignPlace=slot;beginPin(place)})
+                                    DropdownMenuItem(text={Text(tr("Remove"))},onClick={menu=false;if(slot=="Home")home=null else work=null;writePlaces(slot,emptyList());refreshMarkers()})
                                 }
                             }else Icon(Icons.Default.Add,"Set $slot")
                         },modifier=Modifier.clickable{if(place==null)openSearch(slot)else selectDestination(place,true)})
                     }
-                    if(favorites.isNotEmpty())item{Text("Favorites",Modifier.padding(vertical=12.dp),style=MaterialTheme.typography.titleMedium)}
+                    if(favorites.isNotEmpty())item{Text(tr("Favorites"),Modifier.padding(vertical=12.dp),style=MaterialTheme.typography.titleMedium)}
                     items(favorites){place->SavedPlaceRow(place,true)}
-                    if(recent.isNotEmpty())item{Row(verticalAlignment=Alignment.CenterVertically){Text("Recent",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium);TextButton(onClick={recent=emptyList();writePlaces("recent",recent);refreshMarkers()}){Text("Clear history")}}}
+                    if(recent.isNotEmpty())item{Row(verticalAlignment=Alignment.CenterVertically){Text(tr("Recent"),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium);TextButton(onClick={recent=emptyList();writePlaces("recent",recent);refreshMarkers()}){Text("Clear history")}}}
                     items(recent){place->SavedPlaceRow(place,false)}
                 }
-                if(assignPlace!=null && searchDraft.isBlank())item{TextButton(onClick={beginPin(Place(assignPlace!!,gpsLocation?:map.center))}){Text("Choose on map")}}
+                if(assignPlace!=null && searchDraft.isBlank())item{TextButton(onClick={beginPin(Place(assignPlace!!,gpsLocation?:map.center))}){Text(tr("Choose on map"))}}
                 if(searchStatus.isNotBlank())item{
                     Row(verticalAlignment=Alignment.CenterVertically){Text(searchStatus,Modifier.weight(1f).padding(vertical=6.dp),style=MaterialTheme.typography.labelMedium)
-                        if(searchStatus.startsWith("Online search unavailable") && searchDraft.isNotBlank() && selected==null)TextButton(onClick={searchPlaces(searchDraft)}){Text("Retry search")}
+                        if(searchStatus.startsWith("Online search unavailable") && searchDraft.isNotBlank() && selected==null)TextButton(onClick={searchPlaces(searchDraft)}){Text(tr("Retry search"))}
                     }
                 }
                 val results=if(searchDraft.isBlank() || selected!=null)emptyList()else searchMatches()
-                if(searchDraft.isNotBlank() && selected==null && results.isEmpty() && !searchBusy)item{Column(Modifier.padding(12.dp)){Text("No exact mapped destination",style=MaterialTheme.typography.bodyMedium);Text("Try a street and postcode, a business name, coordinates or a Plus Code.",style=MaterialTheme.typography.bodySmall);TextButton(onClick={beginPin(Place(searchDraft,gpsLocation?:map.center,"Manually selected location","Map pin"))}){Text("Choose location on map")}}}
+                if(searchDraft.isNotBlank() && selected==null && results.isEmpty() && !searchBusy)item{Column(Modifier.padding(12.dp)){Text("No exact mapped destination",style=MaterialTheme.typography.bodyMedium);Text("Try a street and postcode, a business name, coordinates or a Plus Code.",style=MaterialTheme.typography.bodySmall);TextButton(onClick={beginPin(Place(searchDraft,gpsLocation?:map.center,"Manually selected location","Map pin"))}){Text(tr("Choose location on map"))}}}
+                if(assignPlace==null && results.any{it.first.point!=null})item{
+                    TextButton(onClick={focus.clearFocus();keyboard?.hide();searchMap=true}){Text(tr("View on map"))}
+                }
                 items(results){(place,match)->
                     ListItem(headlineContent={Text(place.name,fontWeight=FontWeight.SemiBold)},supportingContent={Column{
                         if(place.detail.isNotBlank())Text(place.detail,maxLines=2,overflow=TextOverflow.Ellipsis)
                         Row(verticalAlignment=Alignment.CenterVertically){
                             Text(place.kind.ifBlank{"Saved place"},style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.primary)
-                            gpsLocation?.takeIf{availablePlanningLocation()}?.let{origin->place.point?.let{p->Text(" · ${number(distance(origin,p),1)} km away",style=MaterialTheme.typography.labelSmall)}}
+                            gpsLocation?.takeIf{availablePlanningLocation()}?.let{origin->place.point?.let{p->Text(" · ${number(distance(origin,p),1)} km straight-line",style=MaterialTheme.typography.labelSmall)}}
                         }
                         if(match==2)Text("Similar spelling · confirm destination",color=MaterialTheme.colorScheme.error)
                         if(match==3)Text("Exact address not found · road location",color=MaterialTheme.colorScheme.error)
@@ -1382,40 +1937,68 @@ class MainActivity : ComponentActivity() {
             IconButton(onClick={menu=true}){Icon(Icons.Default.MoreVert,"Manage place")}
             DropdownMenu(menu,{menu=false}){
                 if(isFavorite){
-                    DropdownMenuItem(text={Text("Rename")},onClick={menu=false;name=place.name;rename=true})
-                    DropdownMenuItem(text={Text("Adjust pin")},onClick={menu=false;favoriteEdit=place;beginPin(place)})
+                    HabitMenu(place){menu=false}
+                    DropdownMenuItem(text={Text(tr("Rename"))},onClick={menu=false;name=place.name;rename=true})
+                    DropdownMenuItem(text={Text(tr("Adjust pin"))},onClick={menu=false;favoriteEdit=place;beginPin(place)})
                 }
-                if(isFavorite)DropdownMenuItem(text={Text(if(place.autoEnd)"Auto-end on arrival · On" else "Auto-end on arrival · Off")},onClick={menu=false;toggleSavedAutoEnd(null,place)})
-                DropdownMenuItem(text={Text("Remove")},onClick={menu=false;if(isFavorite)favorite(place)else{recent=recent.filterNot{samePlace(it,place)};writePlaces("recent",recent);refreshMarkers()}})
+                DropdownMenuItem(text={Text(tr("Remove"))},onClick={menu=false;if(isFavorite)favorite(place)else{recent=recent.filterNot{samePlace(it,place)};writePlaces("recent",recent);refreshMarkers()}})
             }
         }})
-        if(rename)AlertDialog(onDismissRequest={rename=false},title={Text("Rename favorite")},text={OutlinedTextField(name,{name=it},singleLine=true)},confirmButton={TextButton(onClick={favorites=favorites.map{if(samePlace(it,place))it.copy(name=name.trim())else it};writePlaces("favorites",favorites);refreshMarkers();rename=false},enabled=name.isNotBlank()){Text("Save")}},dismissButton={TextButton(onClick={rename=false}){Text("Cancel")}})
+        if(rename)AlertDialog(onDismissRequest={rename=false},title={Text("Rename favorite")},text={OutlinedTextField(name,{name=it},singleLine=true)},confirmButton={TextButton(onClick={favorites=favorites.map{if(samePlace(it,place))it.copy(name=name.trim())else it};writePlaces("favorites",favorites);refreshMarkers();rename=false},enabled=name.isNotBlank()){Text(tr("Save"))}},dismissButton={TextButton(onClick={rename=false}){Text(tr("Cancel"))}})
     }
+    @Composable
+    private fun LanguageMenu(voice:Boolean){
+        var expanded by remember{mutableStateOf(false)}
+        val value=if(voice)voiceLanguage else language
+        Row(verticalAlignment=Alignment.CenterVertically){
+            Text(tr(if(voice)"Voice language" else "Language"),Modifier.weight(1f))
+            Box{
+                TextButton(onClick={expanded=true}){Text(Language.names[value]?:tr("System default"))}
+                DropdownMenu(expanded,{expanded=false}){
+                    (mapOf("system" to tr("System default"))+Language.names).forEach{(key,label)->
+                        DropdownMenuItem(text={Text(tr(label))},onClick={
+                            expanded=false
+                            if(voice)voiceLanguage=key else language=key
+                            getPreferences(MODE_PRIVATE).edit().putString(if(voice)"voiceLanguage" else "language",key).apply()
+                            selectVoice()
+                        })
+                    }
+                }
+            }
+        }
+    }
+
     @Composable
     private fun SettingsPanel(){
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)){
-            Row(verticalAlignment=Alignment.CenterVertically){Text("Auto-start navigation",Modifier.weight(1f));Switch(autoStart,{autoStart=it;cancelCountdown();getPreferences(MODE_PRIVATE).edit().putBoolean("autoStart",it).apply()})}
+            LaunchedEffect(Unit){initVoice()}
+            LanguageMenu(false)
+            LanguageMenu(true)
+            if(voiceEnabled && !speechReady)Text(tr("Offline voice unavailable"),style=MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment=Alignment.CenterVertically){Text(tr("Auto-start navigation"),Modifier.weight(1f));Switch(autoStart,{autoStart=it;cancelCountdown();getPreferences(MODE_PRIVATE).edit().putBoolean("autoStart",it).apply()})}
             Text("Starts after 5 seconds with a fresh, precise GPS fix.",style=MaterialTheme.typography.bodySmall)
-            Row(verticalAlignment=Alignment.CenterVertically){Text("Voice guidance",Modifier.weight(1f));Switch(voiceEnabled,{toggleVoice()})}
-            Row(verticalAlignment=Alignment.CenterVertically){Text("Avoid tolls",Modifier.weight(1f));Switch(avoidTolls,{avoidTolls=it;getPreferences(MODE_PRIVATE).edit().putBoolean("avoidTolls",it).apply()})}
-            Row(verticalAlignment=Alignment.CenterVertically){Text("Avoid highways",Modifier.weight(1f));Switch(avoidHighways,{avoidHighways=it;getPreferences(MODE_PRIVATE).edit().putBoolean("avoidHighways",it).apply()})}
+            Row(verticalAlignment=Alignment.CenterVertically){Text(tr("Voice guidance"),Modifier.weight(1f));Switch(voiceEnabled,{toggleVoice()})}
+            Row(verticalAlignment=Alignment.CenterVertically){Text(tr("Avoid tolls"),Modifier.weight(1f));Switch(avoidTolls,{avoidTolls=it;getPreferences(MODE_PRIVATE).edit().putBoolean("avoidTolls",it).apply()})}
+            Row(verticalAlignment=Alignment.CenterVertically){Text(tr("Avoid highways"),Modifier.weight(1f));Switch(avoidHighways,{avoidHighways=it;getPreferences(MODE_PRIVATE).edit().putBoolean("avoidHighways",it).apply()})}
             Text("Routing preferences apply to the next route. Provider support varies.",style=MaterialTheme.typography.bodySmall)
-            Text("Appearance")
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                listOf("Auto","Day","Night").forEach{mode->FilterChip(selected=themeMode==mode,onClick={themeMode=mode;getPreferences(MODE_PRIVATE).edit().putString("themeMode",mode).apply();updateTheme()},label={Text(mode)})}
+            Text(tr("Appearance"),style=MaterialTheme.typography.titleMedium)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()){
+                listOf("Auto","Day","Night").forEachIndexed{index,mode->
+                    SegmentedButton(selected=themeMode==mode,onClick={themeMode=mode;getPreferences(MODE_PRIVATE).edit().putString("themeMode",mode).apply();updateTheme()},shape=SegmentedButtonDefaults.itemShape(index,3)){Text(tr(mode))}
+                }
             }
             HorizontalDivider(Modifier.padding(vertical=12.dp))
-            Text("Navigation audio",style=MaterialTheme.typography.titleMedium)
-            listOf("Reduce media volume","Pause media","Mix audio","Mute guidance").forEach{mode->Row(Modifier.fillMaxWidth().clickable{audioMode=mode;getPreferences(MODE_PRIVATE).edit().putString("audioMode",mode).apply();stopVoice()},verticalAlignment=Alignment.CenterVertically){RadioButton(audioMode==mode,onClick={audioMode=mode;getPreferences(MODE_PRIVATE).edit().putString("audioMode",mode).apply();stopVoice()});Text(mode)}}
-            Text("Voice volume")
+            Text(tr("Navigation audio"),style=MaterialTheme.typography.titleMedium)
+            listOf("Reduce media volume","Pause media","Mix audio","Mute guidance").forEach{mode->Row(Modifier.fillMaxWidth().clickable{audioMode=mode;getPreferences(MODE_PRIVATE).edit().putString("audioMode",mode).apply();stopVoice()},verticalAlignment=Alignment.CenterVertically){RadioButton(audioMode==mode,onClick={audioMode=mode;getPreferences(MODE_PRIVATE).edit().putString("audioMode",mode).apply();stopVoice()});Text(tr(mode))}}
+            Text(tr("Voice volume"))
             Slider(voiceVolume,{voiceVolume=it;getPreferences(MODE_PRIVATE).edit().putFloat("voiceVolume",it).apply()})
-            Row(verticalAlignment=Alignment.CenterVertically){Text("Call status",Modifier.weight(1f));Switch(callStatusEnabled,{enabled->
+            Row(verticalAlignment=Alignment.CenterVertically){Text(tr("Call status"),Modifier.weight(1f));Switch(callStatusEnabled,{enabled->
                 callStatusEnabled=enabled;getPreferences(MODE_PRIVATE).edit().putBoolean("callStatus",enabled).apply()
                 if(enabled && guidance)calls.refresh()else calls.close()
             })}
             Text("Optional call indicator from Android audio mode. Availability varies by device.",style=MaterialTheme.typography.bodySmall)
-            TextButton(onClick={quickPanel="Updates";sheetExpanded=true}){Text("Components & updates")}
-            TextButton(onClick={quickPanel="About";sheetExpanded=true}){Text("About")}
+            TextButton(onClick={quickPanel="Updates";sheetExpanded=true}){Text(tr("Components & updates"))}
+            TextButton(onClick={quickPanel="About";sheetExpanded=true}){Text(tr("About"))}
         }
     }
     @Composable
@@ -1423,14 +2006,14 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Image(painterResource(R.drawable.app_icon),"Laluan MY",Modifier.size(64.dp))
             Text("Laluan MY",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
-            Text("0.9.0 Alpha 3 · Malaysian driving companion")
+            Text("0.9.0 Alpha 6 · Build 28 · Malaysian driving companion")
             Text("Independent, personal, non-profit open-source project")
             Text("Credits",style=MaterialTheme.typography.titleMedium)
             Text("Alan Tan — Creator & Maintainer")
             Text("ChatGPT & OpenAI Codex — AI-assisted Development")
             HorizontalDivider()
             Text("Powered by",style=MaterialTheme.typography.titleMedium)
-            Text("Kotlin 2.2.21 · Jetpack Compose BOM 2025.10.00 · Material 3 1.4.0 · MapLibre Native 13.8.0")
+            Text("Kotlin 2.2.21 · Jetpack Compose BOM 2025.10.00 · Material 3 Expressive (1.5.0-alpha01) · MapLibre Native 13.8.0")
             Text("OpenStreetMap · OpenFreeMap · OSRM · Photon · Overpass API · Open Location Code")
             Text("Android Audio Focus, audio mode and Text-to-Speech")
             Text("Map data © OpenStreetMap contributors · ODbL")
@@ -1444,7 +2027,7 @@ class MainActivity : ComponentActivity() {
     private fun UpdatesPanel(){
         var url by remember{mutableStateOf(updates.manifestUrl)}
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text("App 0.9.0 Alpha 3")
+            Text("App 0.9.0 Alpha 6 · Build 28")
             Text("MapLibre 13.8.0 · Kotlin 2.2.21 · Compose 2025.10.00",style=MaterialTheme.typography.bodySmall)
             Text("Data version: ${updates.version}")
             Text(if(updates.lastUpdated>0)"Last updated: "+Date(updates.lastUpdated).toString() else "Bundled service configuration")
@@ -1467,7 +2050,7 @@ class MainActivity : ComponentActivity() {
             val feature=features.getJSONObject(i)
             val properties=feature.optJSONObject("properties")?:continue
             if(properties.optString("osm_key")!="amenity" || properties.optString("osm_value") !in tags)continue
-            if(properties.optString("name").isBlank())properties.put("name",type)
+            if(properties.optString("name").isBlank())properties.put("name",properties.optString("brand").ifBlank{type})
             matched.put(feature)
         }
         return parsePhoton(JSONObject().put("features",matched)).filter{place->place.point?.let{distance(centre,it)<=12.0}==true}
@@ -1482,11 +2065,174 @@ class MainActivity : ComponentActivity() {
             val pos=e.optJSONObject("center")?:e
             val lat=pos.optDouble("lat");val lon=pos.optDouble("lon")
             if(!lat.isFinite()||!lon.isFinite()||abs(lat)>85||abs(lon)>180)null
-            else Place(e.optJSONObject("tags")?.optString("name")?.ifBlank{type}?:type,GeoPoint(lat,lon),type,source="OpenStreetMap / Overpass")
+            else {
+                val tags=e.optJSONObject("tags")
+                val label=tags?.optString("name").orEmpty().ifBlank{tags?.optString("brand").orEmpty()}.ifBlank{type}
+                Place(label,GeoPoint(lat,lon),type,source="OpenStreetMap / Overpass")
+            }
+        }
+    }
+
+    private data class FuelChoice(val place:Place,val access:FuelAccess?,val seconds:Double?,val detour:Int?,val uTurn:Boolean=false)
+    private var nearestFuel by mutableStateOf(false)
+    private var fuelChoices by mutableStateOf<List<FuelChoice>>(emptyList())
+    private var automaticFuel by mutableStateOf<List<FuelChoice>>(emptyList())
+    private var fuelHint by mutableStateOf<FuelHint?>(null)
+    private var fuelDialog by mutableStateOf<FuelChoice?>(null)
+    private var fuelScanAt=0L
+    private var fuelScanKm=0.0
+    @Volatile private var fuelGeneration=0
+    private val fuelWorker=Executors.newSingleThreadExecutor()
+
+    private fun clearFuel(){
+        fuelGeneration++
+        automaticFuel=emptyList()
+        fuelHint=null
+        fuelDialog=null
+        fuelScanAt=0
+    }
+
+    private fun fuelCandidates(origin:GeoPoint,route:RouteProgress?,progress:Double):List<Place>{
+        val samples=if(route==null)emptyList() else (0..15).map{
+            route.remainingPath((progress+it).coerceAtMost(route.lengthKm)).first()
+        }.distinct()
+        val around=if(samples.isEmpty())"12000,${number(origin.lat)},${number(origin.lon)}"
+            else "1200,"+samples.joinToString(","){"${number(it.lat)},${number(it.lon)}"}
+        val tags=listOf("fuel")
+        val primary=runCatching{
+            if(route!=null)fetchNearbyOverpass(around,"Fuel",tags) else fetchNearbyPhoton(origin,"Fuel",tags)
+        }.getOrDefault(emptyList())
+        val stations=primary.ifEmpty {
+            if(route!=null)fetchNearbyPhoton(origin,"Fuel",tags) else fetchNearbyOverpass(around,"Fuel",tags)
+        }
+        return stations.distinctBy(::placeKey).filter{place->
+            if(route==null)true else route.project(place.point!!,progress-.1,progress+15)?.let{
+                it.progressKm>progress && it.distanceKm<.8 && distance(it.point,place.point!!)<.8
+            }==true
+        }.sortedBy{place->route?.project(place.point!!,progress,progress+15)?.progressKm ?: distance(origin,place.point!!)}
+    }
+
+    private fun scanFuel(auto:Boolean){
+        val gps=gpsLocation?.takeIf{availablePlanningLocation()}
+        val origin=gps?:map.center
+        val route=if(guidance && guidanceReady && (auto || !nearestFuel))tracker else null
+        val progress=trackedKm
+        val targets=if(route!=null) (listOfNotNull(viaStop)+queuedStops+listOfNotNull(selected)).mapNotNull{it.point} else emptyList()
+        val baseline=currentRemainingSeconds
+        val config=updates.config.osrm.trimEnd('/')
+        val exclusions=listOfNotNull("toll".takeIf{avoidTolls},"motorway".takeIf{avoidHighways}).joinToString(",")
+        val fix=lastGuidanceLocation
+        val direction=if(guidance && fix!=null)rerouteDirection(fix.bearing.takeIf{fix.hasBearing()},fix.speed.takeIf{fix.hasSpeed()},
+            fix.accuracy,SystemClock.elapsedRealtimeNanos()-fix.elapsedRealtimeNanos,
+            fix.bearingAccuracyDegrees.takeIf{fix.hasBearingAccuracy()},targets.size) else ""
+        val generation=if(auto)++fuelGeneration else ++facilityGeneration
+        val requestedRoute=routeGeneration
+        if(auto){fuelScanAt=SystemClock.elapsedRealtime();fuelScanKm=progress}
+        else {facilityStatus="Checking road access…";fuelChoices=emptyList();facilityResults=emptyList()}
+        fun current()=if(auto)generation==fuelGeneration else generation==facilityGeneration
+        val executor=if(auto)fuelWorker else facilityWorker
+        executor.execute{
+            if(!current())return@execute
+            val candidates=runCatching{fuelCandidates(origin,route,progress)}.getOrDefault(emptyList())
+            val choices=mutableListOf<FuelChoice>()
+            for((index,place) in candidates.take(40).withIndex()){
+                if(!current())return@execute
+                val fallback=FuelChoice(place,null,null,null)
+                if(index>=4 || gps==null){choices.add(fallback);continue}
+                val result=runCatching{
+                    val coordinates=(listOf(origin,place.point!!)+targets).joinToString(";"){"${number(it.lon)},${number(it.lat)}"}
+                    val url="$config/route/v1/driving/$coordinates?steps=true&overview=false&geometries=geojson$direction"+
+                        if(exclusions.isBlank())"" else "&exclude=$exclusions"
+                    val response=JSONObject(fetch(url))
+                    val option=response.getJSONArray("routes").getJSONObject(0)
+                    val leg=option.getJSONArray("legs").getJSONObject(0)
+                    val steps=leg.getJSONArray("steps")
+                    val path=mutableListOf<GeoPoint>()
+                    var exit=false
+                    var uTurn=false
+                    for(i in 0 until steps.length()){
+                        val step=steps.getJSONObject(i)
+                        val maneuver=step.getJSONObject("maneuver")
+                        if(maneuver.optString("type")=="off ramp")exit=true
+                        if(maneuver.optString("modifier")=="uturn")uTurn=true
+                        val coords=step.getJSONObject("geometry").getJSONArray("coordinates")
+                        for(j in 0 until coords.length()){
+                            val pair=coords.getJSONArray(j)
+                            path.add(GeoPoint(pair.getDouble(1),pair.getDouble(0)))
+                        }
+                    }
+                    require(path.isNotEmpty() && distance(path.last(),place.point!!)<.09)
+                    val access=if(route!=null && !uTurn)fuelAccess(route,progress,path,place.point!!,exit) else null
+                    val detour=if(route!=null && baseline>0)ceil((option.getDouble("duration")-baseline).coerceAtLeast(0.0)/60).toInt() else null
+                    FuelChoice(place,access,leg.getDouble("duration"),detour,uTurn)
+                }.getOrDefault(fallback)
+                choices.add(result)
+                if(auto && result.access!=null && (result.detour?:99)<=5){
+                    val ready=choices.filter{it.access!=null && (it.detour?:99)<=5}
+                    handler.post{if(current() && !isDestroyed)automaticFuel=ready}
+                    if(ready.size>=2)break
+                }
+            }
+            val sorted=if(route==null)choices.sortedBy{it.seconds?:Double.MAX_VALUE}
+                else choices.sortedWith(compareBy<FuelChoice>{it.access==null}.thenBy{it.detour?:Int.MAX_VALUE}.thenBy{it.access?.km?:Double.MAX_VALUE})
+            handler.post{
+                if(!current() || isDestroyed || (route!=null && requestedRoute!=routeGeneration))return@post
+                if(auto)automaticFuel=sorted.filter{it.access!=null && (it.detour?:99)<=5}
+                else{
+                    fuelChoices=sorted
+                    facilityStatus=when{
+                        sorted.isEmpty()->"No fuel stations found · retry"
+                        sorted.none{it.seconds!=null}->"Straight-line distance · access unverified"
+                        route!=null->"Along route · estimated detour"
+                        else->"Nearest · estimated driving time"
+                    }
+                }
+            }
+        }
+    }
+
+    private fun updateFuel(progress:Double,routeProgress:Double){
+        if(!guidanceReady || navAlert!=NavAlert.NONE || stopArrived || !guidanceFollow){fuelHint=null;return}
+        val now=SystemClock.elapsedRealtime()
+        val passedLast=automaticFuel.isNotEmpty() && automaticFuel.none{it.access!!.km>progress}
+        if(passedLast && now-fuelScanAt>=30000)automaticFuel=emptyList()
+        if(fuelScanAt==0L || (passedLast && now-fuelScanAt>=30000) || (now-fuelScanAt>=60000 && progress-fuelScanKm>=1.5) || now-fuelScanAt>=300000)scanFuel(true)
+        val choice=automaticFuel.filter{it.access!!.km>progress}.minByOrNull{it.access!!.km}
+        val access=choice?.access
+        val distance=if(access==null)0.0 else access.km-progress
+        val turning=maneuvers.any{it.atKm-routeProgress in -.015.. .22 &&
+            (it.countdown!=null || it.type in listOf("turn","roundabout","rotary","off ramp","fork","merge","end of road"))}
+        fuelHint=if(choice!=null && access!=null && distance in .005..2.0 && !turning && gpsAccuracy<=25)
+            FuelHint(choice.place.name,access,choice.detour?:0,fuelDistance(distance)) else null
+    }
+
+    @Composable
+    private fun FuelBadge(hint:FuelHint,modifier:Modifier){
+        val brand=when(stationBrand(hint.name)){
+            "petronas"->R.drawable.fuel_petronas
+            "petron"->R.drawable.fuel_petron
+            "shell"->R.drawable.fuel_shell
+            "caltex"->R.drawable.fuel_caltex
+            else->null
+        }
+        val label=when{
+            hint.access.exit->hint.distance
+            hint.access.side=="Left"->"← "+hint.distance
+            hint.access.side=="Right"->hint.distance+" →"
+            else->hint.distance
+        }
+        Surface(modifier.size(48.dp).clickable{fuelDialog=automaticFuel.firstOrNull{it.access==hint.access}},
+            shape=RoundedCornerShape(12.dp),shadowElevation=4.dp,color=MaterialTheme.colorScheme.surface){
+            Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
+                if(brand==null)Icon(painterResource(R.drawable.ic_fuel),hint.name,Modifier.size(22.dp))
+                else Image(painterResource(brand),hint.name,Modifier.size(22.dp))
+                Text(label,fontSize=9.sp,lineHeight=11.sp,maxLines=1,fontWeight=FontWeight.Bold)
+            }
         }
     }
 
     private fun findFacilities(){
+        if(facilityType=="Fuel"){scanFuel(false);return}
         val location=gpsLocation?.takeIf{availablePlanningLocation()}
         val centre=location?:map.center
         val type=facilityType
@@ -1528,10 +2274,47 @@ class MainActivity : ComponentActivity() {
     private fun FacilitiesPanel(){
         Column(Modifier.fillMaxSize().padding(horizontal=16.dp)){
             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                listOf("Fuel","EV charging","Parking","Food").forEach{type->FilterChip(facilityType==type,{facilityType=type;findFacilities()},label={Text(type)})}
+                listOf("Fuel","EV charging","Parking","Food").forEach{type->FilterChip(facilityType==type,{facilityType=type;findFacilities()},label={Text(tr(type))})}
             }
-            Row(verticalAlignment=Alignment.CenterVertically){Text(facilityStatus,Modifier.weight(1f),style=MaterialTheme.typography.labelSmall);TextButton(onClick={findFacilities()}){Text("Refresh")}}
-            LazyColumn(Modifier.weight(1f)){items(facilityResults){place->ListItem(headlineContent={Text(place.name)},supportingContent={Text("${number(distance(gpsLocation?.takeIf{availablePlanningLocation()}?:map.center,place.point!!),1)} km straight-line")},trailingContent={Text(if(guidance)"Add stop" else "Route")},modifier=Modifier.clickable{if(guidance)addStop(place)else selectDestination(place,true)})}}
+            Row(verticalAlignment=Alignment.CenterVertically){Text(facilityStatus,Modifier.weight(1f),style=MaterialTheme.typography.labelSmall);TextButton(onClick={findFacilities()}){Text(tr("Refresh"))}}
+            if(facilityType=="Fuel"){
+                if(guidance)Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    FilterChip(!nearestFuel,{nearestFuel=false;findFacilities()},{Text(tr("Along route"))})
+                    FilterChip(nearestFuel,{nearestFuel=true;findFacilities()},{Text(tr("Nearest"))})
+                }
+            }
+            val fuel=facilityType=="Fuel"
+            val choices=fuelChoices
+            val places=if(fuel)choices.map{it.place} else facilityResults
+            LazyColumn(Modifier.weight(1f),state=facilityScroll){
+                items(places.size){index->
+                    val place=places[index]
+                    val description=if(fuel){
+                        val choice=choices[index]
+                    val access=choice.access
+                    when{
+                        access!=null -> fuelDistance((access.km-trackedKm).coerceAtLeast(0.0))+" ahead · "+
+                            (if(access.exit)"Exit" else access.side?:"Access side unknown")+" · +${choice.detour?:0} min"
+                        choice.seconds!=null -> "${ceil(choice.seconds/60).toInt()} min drive"+if(choice.uTurn)" · U-turn required" else if(guidance && !nearestFuel)" · Access unverified" else ""
+                        else -> "${number(distance(gpsLocation?.takeIf{availablePlanningLocation()}?:map.center,choice.place.point!!),1)} km straight-line · Access unverified"
+                    }
+                    }else "${number(distance(gpsLocation?.takeIf{availablePlanningLocation()}?:map.center,place.point!!),1)} km straight-line"
+                    val parking=guidance && facilityType=="Parking" && arrivalMark!=null
+                    val action=when{
+                        parking->"Navigate"
+                        guidance && arrivalMark!=null->"Next destination"
+                        guidance->"Add stop"
+                        else->"Route"
+                    }
+                    ListItem(headlineContent={Text("${index+1}. ${place.name}")},
+                        supportingContent={Text(description)},
+                        colors=ListItemDefaults.colors(containerColor=if(index==resultIndex)MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface),
+                        modifier=Modifier.clickable{focusResult(index,place)},
+                        trailingContent={TextButton(enabled=!changeBusy,onClick={
+                            if(parking)navigateToParking(place) else if(guidance)addStop(place) else selectDestination(place,true)
+                        }){Text(tr(action))}})
+                }
+            }
         }
     }
 
@@ -1545,20 +2328,20 @@ class MainActivity : ComponentActivity() {
         val compact=maxHeight<360.dp
         Surface(Modifier.align(if(landscape)Alignment.CenterStart else Alignment.BottomCenter).fillMaxWidth(if(landscape).56f else 1f).fillMaxHeight(if(landscape)1f else if(compact).90f else if(sheetExpanded).78f else .48f),shape=RoundedCornerShape(topStart=28.dp,topEnd=28.dp),shadowElevation=6.dp){
             Column(Modifier.padding(16.dp)){
-                Row(verticalAlignment=Alignment.CenterVertically){Text(if(active)"Upcoming turns" else "Route steps",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge);IconButton(onClick={sheetExpanded=!sheetExpanded}){Icon(if(sheetExpanded)Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,"Resize")};IconButton(onClick={routeStepsOpen=false}){Icon(Icons.Default.Close,"Close")}}
-                if(active && navAlert!=NavAlert.NONE)Text(navAlert.detail,color=MaterialTheme.colorScheme.error)
+                Row(verticalAlignment=Alignment.CenterVertically){Text(tr(if(active)"Upcoming turns" else "Route steps"),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge);IconButton(onClick={sheetExpanded=!sheetExpanded}){Icon(if(sheetExpanded)Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,"Resize")};IconButton(onClick={routeStepsOpen=false}){Icon(Icons.Default.Close,tr("Close"))}}
+                if(active && navAlert!=NavAlert.NONE)Text(tr(navAlert.detail),color=MaterialTheme.colorScheme.error)
                 viaStop?.let{Text("Via ${it.name} · $stopEstimate",style=MaterialTheme.typography.labelMedium)}
                 if(queuedStops.isNotEmpty())Column{
                     queuedStops.forEachIndexed{index,place->Row(verticalAlignment=Alignment.CenterVertically){Text("${index+2}. ${place.name}",Modifier.weight(1f),maxLines=1);IconButton(onClick={if(!stopArrived){if(index==0){val old=viaStop;viaStop=place;queuedStops=listOfNotNull(old)+queuedStops.drop(1)}else queuedStops=queuedStops.toMutableList().apply{val item=removeAt(index);add(index-1,item)};checkpoint();requestGuidanceRoute()}},enabled=!stopArrived){Icon(Icons.Default.KeyboardArrowUp,"Move stop earlier")};IconButton(onClick={queuedStops=queuedStops.filterIndexed{i,_->i!=index};checkpoint();requestGuidanceRoute()}){Icon(Icons.Default.Close,"Remove stop")}}}
                 }
                 LazyColumn(Modifier.weight(1f)){
                     items(steps){step->
-                        ListItem(headlineContent={Text(step.instruction)},supportingContent={Text(if(active)"${((step.atKm-progress).coerceAtLeast(0.0)*1000).roundToInt()} m ahead" else step.distance)},leadingContent={Surface(color=ComposeColor(0xFF13464B),shape=RoundedCornerShape(12.dp)){ManeuverArrow(step.symbol,Modifier.size(44.dp))}},modifier=Modifier.clickable{step.point?.let{if(active){guidanceFollow=false;overviewButton.text="Follow"};map.focus(it,16);routeStepsOpen=false}})
+                        ListItem(headlineContent={Text(Language.instruction(uiLanguage(),step.instruction))},supportingContent={Text(if(active)"${((step.atKm-progress).coerceAtLeast(0.0)*1000).roundToInt()} m ahead" else step.distance)},leadingContent={Surface(color=ComposeColor(0xFF13464B),shape=RoundedCornerShape(12.dp)){ManeuverArrow(step.symbol,Modifier.size(44.dp))}},modifier=Modifier.clickable{step.point?.let{if(active){guidanceFollow=false;overviewButton.text="Follow"};map.focus(it,16);routeStepsOpen=false}})
                         HorizontalDivider()
                     }
                 }
-                if(active)TextButton(onClick={say(guidanceLabel.text)}){Text("Replay voice guidance")}
-                else Button(onClick={routeStepsOpen=false;cancelCountdown();startGuidance()},modifier=Modifier.fillMaxWidth()){Text("Start navigation")}
+                if(active)TextButton(onClick={say(guidanceLabel.text)}){Text(tr("Replay voice guidance"))}
+                else Button(onClick={routeStepsOpen=false;cancelCountdown();startGuidance()},modifier=Modifier.fillMaxWidth()){Text(tr("Start navigation"))}
             }
         }
     }
@@ -1581,7 +2364,7 @@ class MainActivity : ComponentActivity() {
                 items(results){place->
                     ListItem(headlineContent={Text(place.name,fontWeight=FontWeight.SemiBold)},supportingContent={Text(
                         (place.point?.let{"${number(distance(centre,it),1)} km straight-line · "}?: "Location unresolved · ")+place.detail)},
-                        leadingContent={Icon(Icons.Default.Place,null)},trailingContent={if(currentMode=="Guidance" && place.point!=null)Text("Add stop",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary) else Icon(Icons.Default.ArrowForward,"Directions")},
+                        leadingContent={Icon(Icons.Default.Place,null)},trailingContent={if(currentMode=="Guidance" && place.point!=null)Text(tr("Add stop"),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary) else Icon(Icons.Default.ArrowForward,"Directions")},
                         modifier=Modifier.clickable{
                             if(currentMode=="Guidance"){
                                 if(place.point!=null)addStop(place) else toast("Mapped coordinates unavailable")
@@ -1624,7 +2407,7 @@ class MainActivity : ComponentActivity() {
     private fun SourceCard(title:String,detail:String,actionLabel:String,action:()->Unit){
         ElevatedCard(Modifier.fillMaxWidth()){
             Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                Text(title,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+                Text(tr(title),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
                 Text(detail,style=MaterialTheme.typography.bodyMedium)
                 TextButton(onClick=action){Text(actionLabel);Icon(Icons.Default.ArrowForward,null,Modifier.padding(start=8.dp).size(18.dp))}
             }
@@ -1640,7 +2423,7 @@ class MainActivity : ComponentActivity() {
                 val point=gpsLocation
                 SourceCard("Your location",point?.let{"${number(it.lat)}, ${number(it.lon)}"}?:"Location not available",if(point==null)"Find location" else "Copy coordinates"){
                     if(point==null)requestLocation() else{
-                        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Location","${number(point.lat)}, ${number(point.lon)}"))
+                        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(tr("Location"),"${number(point.lat)}, ${number(point.lon)}"))
                         toast("Coordinates copied")
                     }
                 }
@@ -1655,10 +2438,10 @@ class MainActivity : ComponentActivity() {
         Surface(Modifier.align(if(landscape)Alignment.CenterStart else Alignment.BottomCenter).fillMaxWidth(if(landscape).65f else 1f).fillMaxHeight(if(landscape)1f else if(maxHeight<360.dp).90f else if(sheetExpanded) .78f else .48f),shape=RoundedCornerShape(topStart=26.dp,topEnd=26.dp),color=MaterialTheme.colorScheme.surface){
             Column(Modifier.fillMaxSize()){
                 Row(Modifier.padding(8.dp),verticalAlignment=Alignment.CenterVertically){
-                    IconButton(onClick={closeSource()}){Icon(Icons.Default.ArrowBack,"Back")}
+                    IconButton(onClick={closeSource()}){Icon(Icons.Default.ArrowBack,tr("Back"))}
                     Text(Uri.parse(sourceUrl).host.orEmpty(),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
                     IconButton(onClick={sheetExpanded=!sheetExpanded}){Icon(if(sheetExpanded)Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,"Resize source")}
-                    IconButton(onClick={sourceStatus="Loading official source…";web.loadUrl(sourceUrl)}){Icon(Icons.Default.Refresh,"Retry")}
+                    IconButton(onClick={sourceStatus="Loading official source…";web.loadUrl(sourceUrl)}){Icon(Icons.Default.Refresh,tr("Retry"))}
                 }
                 Text(sourceStatus,Modifier.padding(horizontal=12.dp,vertical=6.dp),style=MaterialTheme.typography.labelSmall)
                 AndroidView(factory={web},modifier=Modifier.fillMaxWidth().weight(1f))
@@ -1669,12 +2452,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun resetRouteResult(){routeOptions=emptyList();activeOption=0;routeDetails=emptyList();nextSignal=null;map.setSignals(emptyList(),emptyList());map.setManeuvers(emptyList());routeSignalNodeIds=emptySet();clearJunctionHint();pendingRoute=null;routeGeneration++;routeBusy=false;routeSummary="";maneuvers=emptyList();routeLengthKm=0.0;routeDurationSeconds=0.0;map.route=emptyList();map.remainingRoute=null;map.guidancePosition=null;map.routeUncertain=false;map.approach=null;tracker=null;travelSteps=emptyList();trackedKm=0.0;trackedFixAt=0L;map.renderRoute()}
-    private fun clearRoute(){cancelCountdown();stopAtKm=null;stopEstimate="";resetRouteResult();if(!manualOrigin)routeOrigin=null;selected=null;map.destination=null;map.renderRoute()}
+    private fun clearRoute(){searchMap=false;cancelCountdown();stopAtKm=null;stopEstimate="";resetRouteResult();if(!manualOrigin)routeOrigin=null;selected=null;map.destination=null;map.renderRoute()}
     private fun selectDestination(place: Place, calculate: Boolean=false) {
-        arrivalSummary=null
+        showSummary(null)
         if(assignPlace!=null && place.point!=null){beginPin(place);return}
         markerSelected=null;quickPanel=null;cancelCountdown();resumePreview=false;if(currentMode!="Navigation"){manualOrigin=false;routeOrigin=null;routeUsesGps=false};viaStop=null;queuedStops=emptyList();stopArrived=false
-        if(!manualOrigin)routeOrigin=null
+        if(!manualOrigin){routeOrigin=null;sharedOriginName=null}
         searchDraft=place.name;searchQuery=place.name;searchResults=emptyList();searchStatus="";searchGeneration++;searchBusy=false
         selected=place;resetRouteResult();map.destination=place.point;map.renderRoute();hideKeyboard();showMode("Navigation")
         if(calculate && place.point!=null)calculateRoute(place)
@@ -1684,19 +2467,33 @@ class MainActivity : ComponentActivity() {
         if(searchBusy && term==searchQuery && !force)return
         clearRoute();searchGeneration++
         searchQuery=term;searchDraft=term
+        val parsedShare=if(SharedDestination.appearsToBeLocation(term))SharedDestination.parse(term)else null
+        if(parsedShare?.start!=null){openShared(parsedShare);return}
         directPlace(term)?.let{searchResults=listOf(it);searchBusy=false;searchStatus="Exact coordinate area · confirm pin";return}
-        val bias=searchBias()
-        val cacheKey=term.lowercase(Locale.US)+"|"+bias+"|"+detailed
-        if(!force)searchCache[cacheKey]?.let{searchResults=it;searchStatus="Malaysia-wide results";searchBusy=false;return}
-        val code=PlusCode.parse(term)
-        val shared=if(SharedDestination.appearsToBeLocation(term))SharedDestination.parse(term)else null
         val reference=gpsLocation?.takeIf{availablePlanningLocation()}
+        val addressQuery=PlaceSearch.address(term)
+        val localSearch=reference!=null && addressQuery==null && PlaceSearch.postcode(term)==null && !term.contains(',')
+        val bias=if(localSearch)searchBias() else ""
+        val bounds=if(localSearch) {
+            checkNotNull(reference)
+            val lat=reference.lat
+            val lon=reference.lon
+            "&bbox="+listOf(lon-.11,lat-.11,lon+.11,lat+.11).joinToString(","){number(it,3)}
+        }else ""
+        val cacheKey=term.lowercase(Locale.US)+"|"+bias+"|"+detailed
+        if(!force)searchCache[cacheKey]?.let{searchResults=it;searchStatus=if(localSearch)"Nearby first · straight-line distance" else "Best match first";searchBusy=false;return}
+        val code=PlusCode.parse(term)
+        val shared=parsedShare
         searchBusy=true;searchResults=emptyList();searchStatus="Searching mapped places…";val generation=++searchGeneration
         searchWorker.execute{
             try{
                 if(generation!=searchGeneration)return@execute
                 val results=if(shared!=null && shared.point==null){
                     val result=if(shared.link!=null)try{SharedDestination.expand(shared)}catch(_:Exception){null}else shared
+                    if(result?.start!=null){
+                        handler.post{if(generation==searchGeneration && !isDestroyed){searchBusy=false;openShared(result)}}
+                        return@execute
+                    }
                     if(result?.point!=null)listOf(Place(result.label,result.point,if(result.approximate)"Approximate position · verify pin" else "Shared map coordinates","Shared location",source="Shared location"))
                     else (result?.query?:shared.query)?.let{query->waitSearchRate();fetchPhoton(PlaceSearch.normalizedQuery(query),bias).filter{score(query,it)!=null}.map{it.copy(kind="Shared location")}}?:emptyList()
                 }else if(code!=null && !code.full){
@@ -1709,7 +2506,7 @@ class MainActivity : ComponentActivity() {
                 }else{
                     waitSearchRate()
                     if(generation!=searchGeneration)return@execute
-                    val address=if(detailed)PlaceSearch.address(term)else null
+                    val address=addressQuery
                     if(address!=null){
                         val params=listOfNotNull("street" to address.street,address.house?.let{"housenumber" to it},address.postcode?.let{"postcode" to it},address.city?.let{"city" to it}).joinToString("&"){(k,v)->"$k=${URLEncoder.encode(v,"UTF-8")}"}
                         val base=updates.config.photon.trimEnd('/').removeSuffix("/api")
@@ -1720,7 +2517,16 @@ class MainActivity : ComponentActivity() {
                             val roadQuery=listOfNotNull(address.street,address.postcode,address.city).joinToString(" ")
                             (precise+fetchPhoton(roadQuery,bias)).distinctBy(::placeKey)
                         }
-                    }else fetchPhoton(PlaceSearch.normalizedQuery(term),bias)
+                    }else{
+                        val normalized=PlaceSearch.normalizedQuery(term)
+                        val nearby=if(bounds.isNotEmpty())runCatching{fetchPhoton(normalized,bias+bounds)}.getOrDefault(emptyList()) else emptyList()
+                        if(nearby.any{score(term,it)?.let{rank->rank<=1}==true})nearby
+                        else {
+                            if(bounds.isNotEmpty())waitSearchRate()
+                            if(generation!=searchGeneration)return@execute
+                            fetchPhoton(normalized,bias)
+                        }
+                    }
                 }
                 val matches=results.filter{it.kind in listOf("Plus Code","Shared location")||score(term,it)!=null}.distinctBy(::placeKey)
                 runOnUiThread{
@@ -1734,7 +2540,7 @@ class MainActivity : ComponentActivity() {
                         matches.all{it.kind=="Plus Code"}->"Recovered code · verify location"
                         matches.all{it.kind=="Shared location"}->"Shared location · verify pin"
                         matches.all{score(term,it)==3}->"Exact address not found · related roads"
-                        else->"Malaysia-wide results · best match first"
+                        else->if(localSearch)"Nearby first · straight-line distance" else "Best match first"
                     }
                 }
             }catch(_:Exception){runOnUiThread{if(generation==searchGeneration&&!isDestroyed){searchBusy=false;searchStatus="Online search unavailable. Saved places and map pin remain available."}}}
@@ -1768,6 +2574,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun originLabel(): String = when {
+        manualOrigin && sharedOriginName!=null -> "Shared start · "+sharedOriginName
         manualOrigin || (routeOrigin!=null && !routeUsesGps) -> routeOrigin?.let { "Map centre · ${number(it.lat,4)}, ${number(it.lon,4)}" } ?: "Map centre"
         routeOrigin!=null && routeUsesGps -> if(routeOriginApproximate)"Approximate start · ±${routeOriginAccuracy.roundToInt()} m" else "GPS start · ±${routeOriginAccuracy.roundToInt()} m"
         freshLocation() -> "Current location · ±${gpsAccuracy.roundToInt()} m"
@@ -1831,7 +2638,7 @@ class MainActivity : ComponentActivity() {
         gpsFixAt=location.elapsedRealtimeNanos/1_000_000L
         gpsAccuracy=location.accuracy
         map.gps=p
-        if(map.route.isEmpty() && !manualOrigin && currentMode!="AdjustPin" && currentMode!="Navigation")map.focus(p,14) else map.renderRoute()
+        if(sharedRoute==null && arrivalSummary==null && map.route.isEmpty() && !manualOrigin && currentMode!="AdjustPin" && currentMode!="Navigation")map.focus(p,14) else map.renderRoute()
         locationLabel.text="Location acquired · ±${location.accuracy.toInt()} m"
         val waiting=pendingRoute
         pendingRoute=null
@@ -1846,22 +2653,12 @@ class MainActivity : ComponentActivity() {
             if(hasLocationPermission())requestLocation() else locationFailed("Location permission declined. Enable location to calculate a route.")
         }else if(requestCode==2&&checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED)startGuidance(restoring=resumeGuidance&&currentMode=="Guidance")
     }
-    private fun fetch(url:String):String {val c=URL(url).openConnection() as HttpURLConnection;c.connectTimeout=9000;c.readTimeout=18000;c.setRequestProperty("User-Agent","LaluanMY/0.9.0-alpha.3 (Android personal prototype)");return try{if(c.responseCode!=200)throw IllegalStateException("HTTP ${c.responseCode}");c.inputStream.bufferedReader().use{it.readText()}}finally{c.disconnect()}}
+    private fun fetch(url:String):String {val c=URL(url).openConnection() as HttpURLConnection;c.connectTimeout=9000;c.readTimeout=18000;c.setRequestProperty("User-Agent","LaluanMY/0.9.0-alpha.6 (Android personal prototype)");return try{if(c.responseCode!=200)throw IllegalStateException("HTTP ${c.responseCode}");c.inputStream.bufferedReader().use{it.readText()}}finally{c.disconnect()}}
     private fun distance(a:GeoPoint,b:GeoPoint):Double {val dlat=Math.toRadians(b.lat-a.lat);val dlon=Math.toRadians(b.lon-a.lon);val h=sin(dlat/2).pow(2)+cos(Math.toRadians(a.lat))*cos(Math.toRadians(b.lat))*sin(dlon/2).pow(2);return 6371*2*asin(sqrt(h.coerceIn(0.0,1.0)))}
     private fun findRest(){if(restBusy)return;val centre=gpsLocation?:map.center;restLastCentre=centre;restLastAt=System.currentTimeMillis();restBusy=true;restStatus="Searching nearby OpenStreetMap rest areas…";if(currentMode!="Guidance" && quickPanel==null)showMode("R&R")
         worker.execute { try {val q="[out:json][timeout:12];nwr[\"highway\"~\"^(services|rest_area)$\"](around:25000,${number(centre.lat)},${number(centre.lon)});out center tags;";val arr=fetchOverpass(q).getJSONArray("elements");val items=mutableListOf<Place>();for(i in 0 until arr.length()){val e=arr.getJSONObject(i);val tags=e.optJSONObject("tags")?:continue;val name=tags.optString("name");if(name.isBlank())continue;val pos=e.optJSONObject("center")?:e;val lat=pos.optDouble("lat");val lon=pos.optDouble("lon");if(!lat.isFinite()||!lon.isFinite())continue;val p=GeoPoint(lat,lon);items.add(Place(name,p,"${number(distance(centre,p),1)} km straight-line from search location"))};val result=items.distinctBy{it.name+it.point}.sortedBy{distance(centre,it.point!!)}.take(30);runOnUiThread{restBusy=false;restStops=result;restStatus=if(result.isEmpty())"No named areas returned · saved search directory" else "${result.size} areas · OpenStreetMap data";if(currentMode=="R&R")showMode("R&R")}}catch(_:Exception){runOnUiThread{restBusy=false;restStops=emptyList();restStatus="Nearby search unavailable · saved search directory";if(currentMode=="R&R")showMode("R&R")}} }
     }
-    private fun addStop(place:Place){
-        if(!guidance || place.point==null || selected==null)return
-        if(listOfNotNull(viaStop).plus(queuedStops).any{samePlace(it,place)}){toast("Stop already in the trip");return}
-        if(queuedStops.size>=4){toast("Maximum five stops");return}
-        directRemainingKm=currentRemainingKm.takeIf{it>0};directRemainingSeconds=currentRemainingSeconds.takeIf{it>0}
-        if(viaStop==null){viaStop=place;stopArrived=false}else queuedStops=queuedStops+place
-        checkpoint();quickPanel=null;sheetExpanded=false;quickMenu=false
-        if(stopArrived)return
-        if(routeBusy){routeGeneration++;routeBusy=false}
-        requestGuidanceRoute()
-    }
+    private fun addStop(place:Place)=changeRoute(place,arrivalMark==null,true)
 
     private fun continueTrip(){
         if(viaStop==null)return
@@ -1905,7 +2702,9 @@ class MainActivity : ComponentActivity() {
             progress.upcomingSignals(signalPoints.filter{it.first in routeSignalNodeIds}.map{it.second},trackedKm)else emptyList()
         nextSignal=active.minOfOrNull{it.second}
         map.setSignals(emptyList(),active.map{it.first})
-        if(navAlert!=NavAlert.NONE || currentMode!="Guidance"){map.setManeuvers(emptyList());clearJunctionHint()}
+        if(navAlert!=NavAlert.NONE || currentMode!="Guidance"){
+            fuelHint=if(navAlert==NavAlert.GPS_WEAK)fuelHint?.let{it.copy(distance="~"+it.distance.trimStart('~'))}else null
+            map.setManeuvers(emptyList());clearJunctionHint()}
     }
 
     private fun fitRoute() {
@@ -2003,7 +2802,11 @@ class MainActivity : ComponentActivity() {
         }
         return RouteOption(path,details,turns,times,km,seconds,firstLegKm,firstPoint,routeNodes)
     }
+    private var passedDestination=false
     private fun applyOption(option:RouteOption){
+        passedDestination=false
+        markerGate.reset()
+        clearFuel()
         val km=option.km;val seconds=option.seconds
         routeDetails=option.details;stopAtKm=option.stopKm;snappedStop=option.stopPoint
         stopEstimate=option.stopKm?.let{"${number(it,1)} km to stop"}?:""
@@ -2014,6 +2817,28 @@ class MainActivity : ComponentActivity() {
         map.route=option.path;map.remainingRoute=null;map.routeUncertain=false;map.destination=selected?.point;map.approach=null
         spokenManeuver=-1.0;spokenStage=0;map.renderRoute()
     }
+    private fun requestOptions(origin:GeoPoint,end:GeoPoint,stops:List<GeoPoint>,alternatives:String,exclusions:String,direction:String):List<RouteOption>{
+        val pathQuery="route/v1/driving/${number(origin.lon)},${number(origin.lat)};${stops.joinToString(""){"${number(it.lon)},${number(it.lat)};"}}${number(end.lon)},${number(end.lat)}?overview=full&geometries=geojson&steps=true&annotations=nodes&generate_hints=false"+alternatives+(if(exclusions.isNotEmpty())"&exclude=$exclusions" else "")
+        fun request(query: String): JSONObject {
+            val response = try { fetch("${updates.config.osrm.trimEnd('/')}/$query") }
+            catch (_: Exception) {
+                Thread.sleep(1200)
+                fetch("https://routing.openstreetmap.de/routed-car/$query")
+            }
+            return JSONObject(response)
+        }
+        val directed = request(pathQuery + direction)
+        val result = if (direction.isNotEmpty() && directed.optString("code") in setOf("NoSegment", "NoRoute"))
+            request(pathQuery) else directed
+        if(result.optString("code")!="Ok")throw IllegalStateException("No route returned")
+        val routes=result.getJSONArray("routes")
+        val options=(0 until routes.length()).mapNotNull{index->
+            try{parseRoute(routes.getJSONObject(index),origin,end,stops)}catch(_:Exception){null}
+        }
+        require(options.isNotEmpty())
+        return options
+    }
+
     private fun calculateRoute(place: Place, forGuidance: Boolean = false) {
         val end=place.point ?: return
         val stops=(listOfNotNull(viaStop)+queuedStops).mapNotNull{it.point}
@@ -2037,6 +2862,13 @@ class MainActivity : ComponentActivity() {
         if(routeUsesGps){routeOriginAccuracy=gpsAccuracy;routeOriginApproximate=!freshLocation() || gpsAccuracy>40}
         if(!forGuidance){resetRouteResult();showMode("Navigation")}
         routeBusy=true
+        val direction = if (forGuidance) lastGuidanceLocation?.let { fix ->
+            rerouteDirection(fix.bearing.takeIf { fix.hasBearing() }, fix.speed.takeIf { fix.hasSpeed() },
+                fix.accuracy, SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos,
+                fix.bearingAccuracyDegrees.takeIf { fix.hasBearingAccuracy() }, stops.size)
+        }.orEmpty() else ""
+        val habitKey=if(!forGuidance && stops.isEmpty() && !manualOrigin)
+            savedKey(place)?.takeIf(::learningEnabled) else null
         val generation=++routeGeneration
         if(forGuidance){
             navAlert=NavAlert.REROUTING;updateSignals()
@@ -2049,19 +2881,17 @@ class MainActivity : ComponentActivity() {
         if(!forGuidance)showMode("Navigation")
         routeWorker.execute {
             try {
-                val pathQuery="route/v1/driving/${number(origin.lon)},${number(origin.lat)};${stops.joinToString(""){"${number(it.lon)},${number(it.lat)};"}}${number(end.lon)},${number(end.lat)}?overview=full&geometries=geojson&steps=true&annotations=nodes&generate_hints=false"+alternatives+(if(exclusions.isNotEmpty())"&exclude=$exclusions" else "")
-                val response=try { fetch("${updates.config.osrm.trimEnd('/')}/$pathQuery") }
-                catch(_:Exception){Thread.sleep(1200);fetch("https://routing.openstreetmap.de/routed-car/$pathQuery")}
-                val result=JSONObject(response)
-                if(result.optString("code")!="Ok")throw IllegalStateException("No route returned")
-                val routes=result.getJSONArray("routes")
-                val options=(0 until routes.length()).mapNotNull{index->
-                    try{parseRoute(routes.getJSONObject(index),origin,end,stops)}catch(_:Exception){null}
-                }
-                require(options.isNotEmpty())
+                val options=requestOptions(origin,end,stops,alternatives,exclusions,direction)
+                val fastest=options.indices.minByOrNull{options[it].seconds} ?: 0
+                val usual=if(habitKey!=null && options.size>1) runCatching{
+                    usualRoute(tripStore.read(),habitKey,origin,options.map{it.path})
+                }.getOrDefault(-1) else -1
+                val chosen=if(usual>=0 && closeEnough(options[usual].seconds,options[fastest].seconds))usual else fastest
                 runOnUiThread {
                     if(generation!=routeGeneration || isDestroyed)return@runOnUiThread
-                    routeBusy=false;routeOptions=options;activeOption=0;applyOption(options.first())
+                    routeBusy=false;routeOptions=options;activeOption=chosen
+                    fastestIndex=fastest;usualIndex=usual
+                    applyOption(options[chosen])
                     if(forGuidance && guidance){
                         guidanceReady=true;reusablePreview=false;guidanceJoined=false;offRouteSamples=0;lastOffRouteFixAt=0L;lastRerouteAt=SystemClock.elapsedRealtime()
                         guidanceLabel.text="Route ready"
@@ -2092,6 +2922,8 @@ class MainActivity : ComponentActivity() {
         modifier.contains("uturn",true)->"↶"
         modifier.equals("slight left",true)->"↖"
         modifier.equals("slight right",true)->"↗"
+        modifier.equals("sharp left",true)->"sharp-left"
+        modifier.equals("sharp right",true)->"sharp-right"
         modifier.contains("left",true)->"↰"
         modifier.contains("right",true)->"↱"
         else->"↑"
@@ -2126,6 +2958,19 @@ class MainActivity : ComponentActivity() {
         speedChip.text="— km/h";compassChip.text="N"
     }
 
+    private fun voiceCode()=if(voiceLanguage=="system")uiLanguage() else voiceLanguage
+
+    private fun selectVoice(){
+        val engine=speech?:return
+        stopVoice()
+        val code=voiceCode()
+        val candidates=runCatching{engine.voices.orEmpty().filter{!it.isNetworkConnectionRequired}}.getOrDefault(emptyList())
+        val chosen=candidates.firstOrNull{Language.code(it.locale)==code}
+            ?: candidates.firstOrNull{code.startsWith("zh") && it.locale.language=="zh"}
+        speechReady=chosen!=null && engine.setVoice(chosen)==TextToSpeech.SUCCESS
+        spokenStage=0
+    }
+
     private fun initVoice(){
         if(speech!=null)return
         speech=TextToSpeech(this){status->
@@ -2133,9 +2978,7 @@ class MainActivity : ComponentActivity() {
                 if(isDestroyed)return@post
                 val engine=speech ?: return@post
                 if(status==TextToSpeech.SUCCESS){
-                    val localVoice=engine.voices?.firstOrNull{it.locale.language=="en" && !it.isNetworkConnectionRequired}
-                    speechReady=if(localVoice!=null)engine.setVoice(localVoice)==TextToSpeech.SUCCESS
-                        else false
+                    selectVoice()
                     engine.setOnUtteranceProgressListener(object:UtteranceProgressListener(){
                         override fun onStart(utteranceId:String?){}
                         override fun onDone(utteranceId:String?){handler.post{audio.release(utteranceId)}}
@@ -2144,7 +2987,7 @@ class MainActivity : ComponentActivity() {
                     })
                     engine.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                 }
-                if(!speechReady && guidance && voiceEnabled)toast("Offline English voice unavailable")
+                if(!speechReady && guidance && voiceEnabled)toast("Offline voice unavailable")
             }
         }
     }
@@ -2153,7 +2996,7 @@ class MainActivity : ComponentActivity() {
         if(!guidance || !voiceEnabled || !speechReady || calls.audioBusy() || !foregroundVisible)return false
         val id="nav-${SystemClock.elapsedRealtime()}"
         if(!audio.acquire(id,audioMode))return false
-        val ok=speech?.speak(message,TextToSpeech.QUEUE_FLUSH,Bundle().apply{putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME,voiceVolume)},id)==TextToSpeech.SUCCESS
+        val ok=speech?.speak(Language.instruction(voiceCode(),message),TextToSpeech.QUEUE_FLUSH,Bundle().apply{putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME,voiceVolume)},id)==TextToSpeech.SUCCESS
         if(!ok)audio.release(id)
         return ok
     }
@@ -2167,6 +3010,8 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun requestGuidanceRoute(){
+        clearFuel()
+        resetArrival()
         if(!guidance){startGuidance();return}
         if(routeBusy){routeGeneration++;routeBusy=false}
         navAlert=NavAlert.REROUTING;guidanceReady=false;guidanceRequested=false;reusablePreview=false;guidanceJoined=false;offRouteSamples=0;lastOffRouteFixAt=0L;map.routeUncertain=true;map.renderRoute()
@@ -2212,7 +3057,12 @@ class MainActivity : ComponentActivity() {
         if(map.route.size<2 && !(restoring && selected?.point!=null)){toast("Calculate a route first.");return}
         if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){toast("Enable precise location to follow a route.");requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION),2);return}
         val preserveFollow=if(restoring)guidanceFollow else true
-        if(!resumeGuidance && !restoring){tripStartedAt=SystemClock.elapsedRealtime();tripTravelledKm=0.0;tripLastPosition=null}
+        if(!resumeGuidance && !restoring){
+            setArrival(null);parkingDestination=null;suppressMark=false
+            trace=TripTrace()
+            trace.started=System.currentTimeMillis()
+            trace.savedKey=selected?.let(::savedKey)?.takeIf{learningEnabled(it) && viaStop==null && queuedStops.isEmpty()}
+            tripStartedAt=SystemClock.elapsedRealtime();tripTravelledKm=0.0;tripLastPosition=null}
         cancelCountdown();routeStepsOpen=false;quickPanel=null;finishLocation();stopGuidance();guidancePanel();showMode("Guidance");guidance=true
         if(callStatusEnabled)calls.refresh()
         selected?.let{recent=(listOf(it)+recent.filterNot{old->samePlace(it,old)}).take(30);writePlaces("recent",recent)};checkpoint()
@@ -2230,7 +3080,7 @@ class MainActivity : ComponentActivity() {
         val listener=object:LocationListener{
             override fun onLocationChanged(location:Location){if(guidance)updateGuidance(location)}
             override fun onProviderEnabled(provider:String){}
-            override fun onProviderDisabled(provider:String){lastValidFixAt=0L;navAlert=NavAlert.GPS_LOST;instructionDistance.text="GPS unavailable";guidanceLabel.text="Waiting for a reliable position";etaLabel.text="—"}
+            override fun onProviderDisabled(provider:String){trace.gap();resetArrival();lastValidFixAt=0L;navAlert=NavAlert.GPS_LOST;instructionDistance.text="GPS unavailable";guidanceLabel.text="Waiting for a reliable position";etaLabel.text="—"}
             override fun onStatusChanged(provider:String?,status:Int,extras:Bundle?){}
         }
         guidanceListener=listener
@@ -2240,9 +3090,14 @@ class MainActivity : ComponentActivity() {
     }
     private fun updateGuidance(location: Location){
         val fixAge=SystemClock.elapsedRealtimeNanos()-location.elapsedRealtimeNanos
-        if(!location.hasAccuracy() || location.accuracy>40 || fixAge>15_000_000_000L){
-            navAlert=if(fixAge>15_000_000_000L)NavAlert.GPS_LOST else NavAlert.GPS_WEAK
+        if(!guidance)return
+        if(!location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy !in 0f..40f || fixAge !in 0L..15_000_000_000L){
+            trace.gap();markerGate.reset()
+            navAlert=if(fixAge !in 0L..15_000_000_000L)NavAlert.GPS_LOST else NavAlert.GPS_WEAK
             updateSignals()
+            nearDestination=viaStop==null && queuedStops.isEmpty() && selected?.point?.let{
+                distance(GeoPoint(location.latitude,location.longitude),it)<.08
+            }==true
             speedChip.text="— km/h";map.routeUncertain=true;map.renderRoute();stopVoice();followingInstruction.text=""
             if(!routeBusy){
                 turnIcon.text="⌖"
@@ -2254,7 +3109,12 @@ class MainActivity : ComponentActivity() {
             return
         }
         val p=GeoPoint(location.latitude,location.longitude)
-        tripLastPosition?.let{old->val segment=distance(old,p);if(segment<.3 && segment>location.accuracy/1000.0 && location.hasSpeed() && location.speed>1)tripTravelledKm+=segment}
+        if(location.elapsedRealtimeNanos/1_000_000L < gpsFixAt && lastGuidanceLocation!=null)return
+        if(location === lastGuidanceLocation && guidanceReady)return
+        arrivalConfirmed=false
+        trace.add(p,location.elapsedRealtimeNanos/1_000_000L,location.accuracy,location.speed.takeIf{location.hasSpeed()})
+        tripTravelledKm=trace.distanceKm
+        nearDestination=false
         tripLastPosition=p
         val now=SystemClock.elapsedRealtime()
         lastValidFixAt=location.elapsedRealtimeNanos/1_000_000L
@@ -2288,6 +3148,31 @@ class MainActivity : ComponentActivity() {
         }
 
         val activeTracker=tracker?:return
+        val target=selected?.point
+        if(arrivalMark!=null && viaStop==null && target!=null &&
+            (passedDestination || trackedKm>=activeTracker.lengthKm-.085 && distance(p,map.route.last())>.075)){
+            passedDestination=true
+            clearJunctionHint()
+            navAlert=NavAlert.NONE
+            map.routeUncertain=false
+            map.approach=null
+            if(spokenStage!=4)stopVoice()
+            spokenStage=4
+            map.remainingRoute=emptyList()
+            map.setManeuvers(emptyList())
+            map.setSignals(emptyList(),emptyList())
+            val heading=location.bearing.takeIf{location.hasBearing() && location.speed>1f} ?: deviceHeading
+            val bearing=location.bearingTo(Location("destination").apply{latitude=target.lat;longitude=target.lon})
+            roadDestination=relativeDirection(bearing,heading)
+            val km=distance(p,target)
+            instructionDistance.text=if(km>=1)"${number(km,1)} km" else "${(km*1000).roundToInt()} m"
+            guidanceLabel.text=selected?.name.orEmpty()
+            turnIcon.text="◆"
+            followingInstruction.text=""
+            if(guidanceFollow)followCamera(location)
+            map.renderRoute()
+            return
+        }
         val elapsed=if(trackedFixAt==0L)1.0 else ((lastValidFixAt-trackedFixAt)/1000.0).coerceIn(0.0,15.0)
         val reach= .06 + elapsed*.055
         val projection=activeTracker.project(p, trackedKm-.10, trackedKm+reach)
@@ -2295,6 +3180,7 @@ class MainActivity : ComponentActivity() {
         val confirmations=if(location.accuracy<=15f)2 else 3
         val reversing=projection!=null && location.hasSpeed() && location.speed>3f && projection.progressKm<trackedKm-.035
         if(projection==null || projection.distanceKm>threshold || reversing){
+            markerGate.reset()
             if(lastValidFixAt>lastOffRouteFixAt){offRouteSamples++;lastOffRouteFixAt=lastValidFixAt}
             map.approach=null;map.routeUncertain=true
             stopVoice();followingInstruction.text=""
@@ -2326,12 +3212,20 @@ class MainActivity : ComponentActivity() {
         val estimatedSeconds=if(travelSteps.isNotEmpty())RouteProgress.remainingSeconds(routeProgress,travelSteps)
             else if(routeLengthKm>0)routeDurationSeconds*remainingKm/routeLengthKm else 0.0
         currentRemainingKm=remainingKm;currentRemainingSeconds=estimatedSeconds
+        val endpointDistance=distance(p,map.route.last())
+        val targetDistance=selected?.point?.let{distance(p,it)}?:Double.MAX_VALUE
+        if(endpointDistance>.15)suppressMark=false
+        if(!suppressMark && arrivalMark==null && viaStop==null && queuedStops.isEmpty() &&
+            markerGate.update(lastValidFixAt,remainingKm,endpointDistance,targetDistance,location.accuracy)){
+            markArrival()
+        }
+        if(arrivalMark==null)updateFuel(trackedKm,routeProgress) else fuelHint=null
         stopAtKm?.let{km->
             val left=(km-routeProgress).coerceAtLeast(0.0)
             val secondsToStop=(estimatedSeconds-RouteProgress.remainingSeconds(km,travelSteps)).coerceAtLeast(0.0)
             stopEstimate="${ceil(secondsToStop/60).toInt()} min · ${number(left,1)} km to stop"
             if(viaStop!=null && left<.07 && snappedStop?.let{distance(p,it)<.12}==true){
-                stopArrived=true;clearJunctionHint();map.setManeuvers(emptyList());navAlert=NavAlert.NONE;instructionDistance.text="Arrived at stop";guidanceLabel.text=viaStop?.name.orEmpty();followingInstruction.text="";etaLabel.text="—";guidanceDistance.text="Ready to continue";say("Arrived at your stop");return
+                stopArrived=true;trace.stops.add(p);clearJunctionHint();map.setManeuvers(emptyList());navAlert=NavAlert.NONE;instructionDistance.text="Arrived at stop";guidanceLabel.text=viaStop?.name.orEmpty();followingInstruction.text="";etaLabel.text="—";guidanceDistance.text="Ready to continue";say("Arrived at your stop");return
             }
         }
         val minutes=ceil(estimatedSeconds/60).toInt().coerceAtLeast(0)
@@ -2339,14 +3233,16 @@ class MainActivity : ComponentActivity() {
         etaLabel.text=eta;guidanceDistance.text="$minutes min  ·  ${number(remainingKm,1)} km"
         val upcomingMarkers=maneuvers.flatMap{turn->
             listOfNotNull(turn.point?.let{turn.atKm to MapManeuver(it,turn.symbol,turn.exit)},turn.exitPoint?.takeIf{it.lat.isFinite()&&it.lon.isFinite()}?.let{p->turn.countdown?.exitKm?.let{it to MapManeuver(p,"⟳",turn.exit)}})
-        }.filter{it.first>=routeProgress+.012 && it.first<=routeProgress+2.5 && it.second.symbol in listOf("↰","↱","↖","↗","↶","⟳")}.sortedBy{it.first}.take(3).map{it.second}
+        }.filter{it.first>=routeProgress+.012 && it.first<=routeProgress+2.5 && it.second.symbol in listOf("↰","↱","↖","↗","↶","⟳","sharp-left","sharp-right")}.sortedBy{it.first}.take(3).map{it.second}
         map.setManeuvers(upcomingMarkers)
         val next=maneuvers.firstOrNull{it.countdown?.inside(routeProgress)==true} ?: maneuvers.firstOrNull{it.atKm>=routeProgress-.012}
         when{
             remainingKm<.035 && distance(p,map.route.last())<.06->{
                 fixedExit=0;junctionRemaining=null;insideRoundabout=false;turnPreviews=emptyList();roadReference="";roadExit="";laneHints=emptyList();roadDestination=selected?.point?.let{destinationSide(map.route,it)}?.let{"Destination on the ${it.lowercase()}"}.orEmpty()
                 map.setManeuvers(emptyList());turnIcon.text="◆";instructionDistance.text="Arriving";guidanceLabel.text=selected?.name ?: "Near destination";stopArrived=false;followingInstruction.text=""
-                if(viaStop==null && queuedStops.isEmpty() && autoEndSelected() && arrivalConfirmation.update(lastValidFixAt,remainingKm,distance(p,map.route.last()),selected?.point?.let{distance(p,it)}?:Double.MAX_VALUE,location.accuracy,location.speed.takeIf{location.hasSpeed()})){completeTrip(automatic=true);return}
+                nearDestination=viaStop==null && queuedStops.isEmpty()
+                arrivalConfirmed=nearDestination && arrivalConfirmation.update(lastValidFixAt,remainingKm,distance(p,map.route.last()),selected?.point?.let{distance(p,it)}?:Double.MAX_VALUE,location.accuracy,location.speed.takeIf{location.hasSpeed()})
+                if(arrivalMark!=null)instructionDistance.text=if(parkingDestination!=null)"Destination" else "Arrived"
                 if(spokenStage<4 && say("You are near your destination"))spokenStage=4
             }
             next!=null->{
@@ -2360,7 +3256,7 @@ class MainActivity : ComponentActivity() {
                 instructionDistance.text=if(d>=1)"${number(d,1)} km" else if(d<.015)"Now" else "${(d*1000).roundToInt()} m"
                 guidanceLabel.text=next.instruction
                 val boundary=next.countdown?.exitKm?:next.atKm
-                turnPreviews=previewTurns(maneuvers.filter{it.type.lowercase(Locale.ROOT) !in listOf("exit roundabout","exit rotary") && it.symbol in listOf("↰","↱","↖","↗","↶","⟳")}.map{UpcomingTurn(it.atKm,it.countdown?.exitKm?:it.atKm,it.symbol,it.exit)},boundary,routeProgress)
+                turnPreviews=previewTurns(maneuvers.filter{it.type.lowercase(Locale.ROOT) !in listOf("exit roundabout","exit rotary") && it.symbol in listOf("↰","↱","↖","↗","↶","⟳","sharp-left","sharp-right")}.map{UpcomingTurn(it.atKm,it.countdown?.exitKm?:it.atKm,it.symbol,it.exit)},boundary,routeProgress)
                 roadReference=next.ref;roadDestination=next.sign;roadExit=next.roadExit
                 laneHints=next.lanes.takeIf{d<=.65 && !insideRoundabout}.orEmpty()
                 followingInstruction.text=""
@@ -2370,9 +3266,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun clearJunctionHint(){fixedExit=0;junctionRemaining=null;insideRoundabout=false;turnPreviews=emptyList();roadReference="";roadDestination="";roadExit="";laneHints=emptyList();arrivalConfirmation.reset()}
+    private fun clearJunctionHint(){fixedExit=0;junctionRemaining=null;insideRoundabout=false;turnPreviews=emptyList();roadReference="";roadDestination="";roadExit="";laneHints=emptyList();arrivalConfirmation.reset();arrivalConfirmed=false;nearDestination=false}
+    private fun resetArrival(){markerGate.reset();arrivalConfirmation.reset();arrivalConfirmed=false;nearDestination=false}
 
     private fun stopGuidance(){
+        closeChange()
+        clearFuel()
+        trace.gap();confirmArrival=false
         clearJunctionHint();map.setManeuvers(emptyList());map.setSignals(emptyList(),emptyList())
         stopVoice()
         calls.close()
@@ -2385,23 +3285,40 @@ class MainActivity : ComponentActivity() {
         guidance=false;guidanceReady=false;guidanceRequested=false;guidanceFollow=false;guidanceJoined=false;map.approach=null;map.renderRoute()
     }
     private fun discardTrip(){
+        closeChange()
+        liveSummary=false;setArrival(null);parkingDestination=null;arrivalDetails=null;suppressMark=false
         resumeGuidance=false
         cancelCountdown();pinPlace=null;favoriteEdit=null;markerSelected=null;assignPlace=null;routeStepsOpen=false;stopAtKm=null;stopEstimate="";detourSummary="";directRemainingKm=null;directRemainingSeconds=null
         quickMenu=false;quickPanel=null;sheetExpanded=false;viaStop=null;queuedStops=emptyList();stopArrived=false;nextSignal=null
         stopGuidance()
         clearRoute()
-        manualOrigin=false;routeOrigin=null;routeUsesGps=false
+        manualOrigin=false;routeOrigin=null;routeUsesGps=false;sharedOriginName=null
         searchGeneration++;searchBusy=false;searchQuery="";searchDraft="";searchStatus="";searchResults=emptyList()
         hideKeyboard()
     }
 
-    private fun completeTrip(automatic:Boolean=false){
-        val arrived=instructionDistance.text=="Arriving"
-        val destination=selected?.name.orEmpty()
-        val minutes=((SystemClock.elapsedRealtime()-tripStartedAt)/60000).coerceAtLeast(0)
-        val travelled=tripTravelledKm
+    private fun finishRequested() {
+        if(arrivalMark!=null){completeTrip(true);return}
+        val nearLastFix = viaStop==null && queuedStops.isEmpty() && lastGuidanceLocation?.let { fix ->
+            selected?.point?.let { distance(GeoPoint(fix.latitude,fix.longitude),it)<.08 }
+        }==true
+        when {
+            arrivalConfirmed && SystemClock.elapsedRealtime()-lastValidFixAt in 0L..15000L -> completeTrip(true)
+            nearDestination || (navAlert!=NavAlert.NONE && nearLastFix) -> confirmArrival=true
+            else -> completeTrip(false)
+        }
+    }
+
+    private fun completeTrip(arrived:Boolean,show:Boolean=true) {
+        val finish=gpsLocation?.takeIf{freshLocation() && gpsAccuracy<=40}
+        val trip=if(currentMode=="Guidance" || guidance || resumeGuidance) trace.summary(selected?.name.orEmpty(),
+            ((SystemClock.elapsedRealtime()-tripStartedAt)/1000).coerceAtLeast(0),arrived,finish) else null
         endTrip()
-        if(arrived)arrivalSummary=ArrivalSummary(destination,minutes,travelled,SimpleDateFormat("h:mm a",Locale.getDefault()).format(Date()),automatic)
+        trace=TripTrace()
+        if(trip!=null){
+            updateHistory { (listOf(trip) + it).take(100) }
+            if(show)showSummary(trip)
+        }
     }
     private fun endTrip(returnMode:String="Map"){
         discardTrip()
@@ -2435,6 +3352,15 @@ class MainActivity : ComponentActivity() {
             outState.putString("tripStops",JSONArray(trip.stops.map{encodePlace(it)}).toString())
             outState.putBoolean("tripStopArrived",trip.arrivedAtStop)
             outState.putLong("tripStartedAt",trip.startedAt)
+            trip.trace.arrival?.let{mark->
+                outState.putString("arrivalName",mark.name)
+                outState.putDouble("arrivalLat",mark.point.lat)
+                outState.putDouble("arrivalLon",mark.point.lon)
+                outState.putDouble("arrivalKm",mark.km)
+                outState.putLong("arrivalTime",mark.time)
+                originalDestination?.let{outState.putString("originalDestination",encodePlace(it).toString())}
+            }
+            trip.trace.started?.let{outState.putLong("tripWallStart",it)}
             outState.putDouble("tripTravelled",trip.travelled)
             if(trip.mode=="Guidance")checkpoint()
         }
@@ -2442,6 +3368,8 @@ class MainActivity : ComponentActivity() {
     }
     override fun onConfigurationChanged(newConfig:Configuration){
         super.onConfigurationChanged(newConfig)
+        phoneLanguage=Language.resolve(newConfig.locales)
+        selectVoice()
         cancelCountdown()
         updateTheme()
         if(currentMode=="RoutePreview" || currentMode=="Guidance" && !guidanceFollow)fitRoute()
@@ -2462,16 +3390,17 @@ class MainActivity : ComponentActivity() {
         else if(restorePreviewPending){restorePreviewPending=false;resumePreview=true;selected?.let{calculateRoute(it)}}
     }
     private fun handleLaunchIntent(intent:Intent?){
-        if(intent?.action=="com.laluan.my.END_TRIP"){
-            intent.action=null
-            restoreGuidancePending=false;resumeGuidance=false
-            if(currentMode=="Guidance" || savedTrip!=null)endTrip()
-        }else consumeSharedIntent(intent)
+        if(intent?.action=="com.laluan.my.END_TRIP")intent.action=null
+        else consumeSharedIntent(intent)
     }
     override fun onNewIntent(intent:Intent){super.onNewIntent(intent);setIntent(intent);handleLaunchIntent(intent)}
     override fun onBackPressed(){handleBack()}
     private fun handleBack(){
-        if(arrivalSummary!=null){arrivalSummary=null;return}
+        if(searchMap){searchMap=false;return}
+        if(changeOpen || pickingPoint || proposedPlace!=null || changeBusy){closeChange();return}
+        if(liveSummary){liveSummary=false;return}
+        if(arrivalSummary!=null){showSummary(null);return}
+        if(historyOpen){historyOpen=false;return}
         if(pinNearbyOpen){pinNearbyOpen=false;return}
         if(routeStepsOpen){routeStepsOpen=false;sheetExpanded=false;return}
         if(cameraSelected!=null){cameraSelected=null;return}
@@ -2482,10 +3411,11 @@ class MainActivity : ComponentActivity() {
         if(quickPanel!=null){quickPanel=null;sheetExpanded=false;return}
         if(quickMenu){quickMenu=false;return}
         when(currentMode){
+            "SharedRoute"->endTrip()
             "AdjustPin"->{pinPlace=null;pinNearbyGeneration++;favoriteEdit=null;if(pinReturn=="RoutePreview"){showMode("RoutePreview");fitRoute()}else showMode(pinReturn)}
             "Guidance"->{
                 if(!guidanceFollow && guidance){guidanceFollow=true;overviewButton.text="Overview";lastGuidanceLocation?.let{followCamera(it,true)}}
-                else endTrip()
+                else moveTaskToBack(true)
             }
             "RoutePreview"->{openSearch(focusInput=false);clearSearchFocus++}
             "Navigation"->{if(searchFocused){clearSearchFocus++;hideKeyboard();searchFocused=false}else if(assignPlace!=null){assignPlace=null;openSearch(focusInput=false);clearSearchFocus++}else{discardTrip();showMode(plannerReturnMode)}}
@@ -2493,5 +3423,5 @@ class MainActivity : ComponentActivity() {
             else->showMode("Map")
         }
     }
-    override fun onDestroy(){activeNetwork?.let{try{getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it)}catch(_:Exception){}};stopGuidance();updates.close();facilityWorker.shutdownNow();placeWorker.shutdownNow();shareWorker.shutdownNow();speech?.shutdown();speech=null;closeSource();finishLocation();worker.shutdownNow();searchWorker.shutdownNow();routeWorker.shutdownNow();signalWorker.shutdownNow();map.close();handler.removeCallbacksAndMessages(null);try{HttpResponseCache.getInstalled()?.flush()}catch(_:Exception){};super.onDestroy()}
+    override fun onDestroy(){activeNetwork?.let{try{getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it)}catch(_:Exception){}};stopGuidance();updates.close();fuelWorker.shutdownNow();facilityWorker.shutdownNow();placeWorker.shutdownNow();shareWorker.shutdownNow();speech?.shutdown();speech=null;closeSource();finishLocation();worker.shutdownNow();searchWorker.shutdownNow();routeWorker.shutdownNow();signalWorker.shutdownNow();map.close();handler.removeCallbacksAndMessages(null);try{HttpResponseCache.getInstalled()?.flush()}catch(_:Exception){};super.onDestroy()}
 }

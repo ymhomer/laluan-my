@@ -11,8 +11,8 @@ android {
         applicationId = "com.laluan.my"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20
-        versionName = "0.9.0-alpha.3"
+        versionCode = 28
+        versionName = "0.9.0-alpha.6"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
     buildFeatures { compose = true }
@@ -28,6 +28,6 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material:material-icons-core")
-    implementation("androidx.compose.material3:material3:1.4.0")
+    implementation("androidx.compose.material3:material3:1.5.0-alpha01")
     implementation("org.maplibre.gl:android-sdk-opengl:13.8.0")
 }

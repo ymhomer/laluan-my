@@ -8,7 +8,7 @@ import java.util.Locale
 
 /** Interprets user-shared location text and map links; never reads a maps page or place database. */
 internal object SharedDestination {
-    data class Result(val point: GeoPoint? = null, val label: String = "Shared location", val query: String? = null, val link: String? = null, val approximate: Boolean = false)
+    data class Result(val point: GeoPoint? = null, val label: String = "Shared location", val query: String? = null, val link: String? = null, val approximate: Boolean = false, val start: GeoPoint? = null, val startLabel: String? = null)
     private val decimal = Regex("(?<![\\d.])([+-]?\\d{1,2}(?:\\.\\d+)?)[,，]\\s*([+-]?\\d{1,3}(?:\\.\\d+)?)(?![\\d.])")
     private val dms = Regex("(\\d{1,3})\\s*[°º]\\s*(\\d{1,2})\\s*['′’]\\s*(\\d{1,2}(?:\\.\\d+)?)\\s*[\"″”]\\s*([NSEW])",RegexOption.IGNORE_CASE)
     private val urls = Regex("https://[^\\s<>]+",RegexOption.IGNORE_CASE)
@@ -95,6 +95,21 @@ internal object SharedDestination {
         val path=decoded(uri.rawPath.orEmpty())
         val isDirections=path.startsWith("/maps/dir")
         val q=params["destination"]?:params["query"]?:params["q"]?:params["daddr"]
+        if (isDirections) {
+            val parts = path.substringAfter("/maps/dir/", "").split('/').takeWhile { !it.startsWith("data=") && !it.startsWith("@") }
+            val points = dataPoint.findAll(path).mapNotNull {
+                coord(it.groupValues[1].toDoubleOrNull(),it.groupValues[2].toDoubleOrNull())
+            }.toList()
+            if (parts.size == 2 && points.size == 2 && parts.none { it.isBlank() }) {
+                return Result(point=points.last(), label=parts.last().take(100),
+                    start=points.first(), startLabel=parts.first().take(100))
+            }
+            if (params["waypoints"].isNullOrBlank() && q!=null) {
+                val start = params["origin"]?.let(::numberPair)
+                val end = numberPair(q)
+                if (start!=null && end!=null) return Result(point=end,label=q.take(100),start=start,startLabel=params["origin"])
+            }
+        }
         if(q!=null){
             val point=numberPair(q)?:degreesPoint(q)
             if(point!=null)return Result(point=point,label=title?:"Shared coordinates")
@@ -128,7 +143,7 @@ internal object SharedDestination {
             parseUrl(current,result.query)?.let{return it}
             val connection=URL(current.toASCIIString()).openConnection() as HttpURLConnection
             connection.instanceFollowRedirects=false;connection.connectTimeout=7000;connection.readTimeout=7000
-            connection.setRequestProperty("User-Agent","LaluanMY/0.9.0-alpha.3")
+            connection.setRequestProperty("User-Agent","LaluanMY/0.9.0-alpha.6")
             try{
                 if(connection.responseCode !in 300..399)return null
                 val next=connection.getHeaderField("Location")?:return null

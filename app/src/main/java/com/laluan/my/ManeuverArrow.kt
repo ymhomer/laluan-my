@@ -36,6 +36,18 @@ internal fun ManeuverArrow(symbol:String,modifier:Modifier=Modifier){
             fun line(x:Float,y:Float,x2:Float,y2:Float){drawLine(Color.White,Offset(x,y),Offset(x2,y2),4.8f,StrokeCap.Round)}
             val right=symbol=="↱"||symbol=="↗"
             when(symbol){
+                "fork-left","fork-right"->{
+                    val sign=if(symbol=="fork-right")1f else -1f
+                    line(32f,55f,32f,9f)
+                    arrowHead(32f,9f,0f,-1f,stroke)
+                    path{moveTo(32f,43f);quadraticTo(32f,30f,32f+12f*sign,30f);lineTo(32f+23f*sign,30f)}
+                    arrowHead(32f+23f*sign,30f,sign,0f,stroke)
+                }
+                "sharp-left","sharp-right"->{
+                    val sign=if(symbol=="sharp-right")1f else -1f
+                    path{moveTo(32f-sign*9f,55f);lineTo(32f-sign*9f,19f);quadraticTo(32f-sign*9f,8f,32f+sign*2f,17f);lineTo(32f+sign*22f,37f)}
+                    arrowHead(32f+sign*22f,37f,sign,1f,stroke)
+                }
                 "↰","↱"->{
                     val end=if(right)54f else 10f
                     path{moveTo(32f,54f);lineTo(32f,32f);quadraticTo(32f,21f,if(right)42f else 22f,21f);lineTo(end,21f)}
