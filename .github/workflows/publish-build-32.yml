@@ -1,4 +1,4 @@
-name: Stage a private Build 32 draft for review
+name: Publish signed Alpha 4 Build 32
 on:
   push:
     branches: ['release-publish/build-32']
@@ -12,61 +12,32 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Verify Build 32 and attach it to an unpublished draft only
+      - name: Check the verified draft and publish Build 32 as a pre-release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: python
         run: |
-          import base64, hashlib, json, pathlib, subprocess
-          repo = "ymhomer/laluan-my"
-          base = "repos/" + repo + "/"
+          import json, subprocess
+          base = "repos/ymhomer/laluan-my/"
+          endpoint = base + "releases/500837851"
           tag = "v0.9.1-alpha.4"
           source = "05508a367fc7b2f08dfcd9027c49618c6e457f34"
-          asset = "LaluanMY-v0.9.1-alpha.4-build32.apk"
-          digest = "1802392c8441d1219afb4f5afbd6d3cc0b0aa14af549992bf6df74b7046d806e"
-          parts = ["5ad734bd5d4a905e695951b97774548b895f808f","492a41c4f4051ba143ffe289c7fa61ba49c2cdcb","600e870fa41c30764c023817531ac50ba2b26b32","a123d85ed8d2bf9626aa7092616c4c2706e8ead6","908847e49d9f30e736e08e877fa4126664dab19c","824cbfbb1964941474a1ef3e07d4703a1023bc6a","fcb74c1b638a1b3de7702a7d77ad658d95c8b84e","20bc9fec8cb815185af1851ede0f53a31184b8d5","ec93a14a27317d58881da8ddfc384010371a7a0c","79e093b65f1cd251f98bba44c9aeb372bd8c38e0","43b384f05d10f42fb7011f7e28c2f85f472d3dcd"]
-          notes = "### Returning to the app\n\n- Keep controls clear of the system navigation area, including three-button navigation and side bars in landscape. Refresh the layout on window focus and configuration changes.\n- Pause and resume the map renderer with the activity. Refresh the camera and pending overlays on return. Show hidden navigation controls again when returning to guidance.\n- Offer a retry if the map style takes too long to load.\n\n### Trip recovery\n\n- Return to the map during trip restoration, or retry after an eight-second timeout. Keep the saved trip available.\n- Ignore stale read results after cancellation or retry. Resume guidance only when the activity is ready.\n\n### Testing\n\nThe release build, update checks and local lifecycle simulations passed. Physical-device validation is pending. Please test switching apps and returning to the map while parked.\n\n### Installation\n\nInstall **LaluanMY-v0.9.1-alpha.4-build32.apk** on Android 8.0 or later. Keep the existing installation to retain your data. The app checks for later updates from Build 31 onward.\n\nSHA-256\n\n    1802392c8441d1219afb4f5afbd6d3cc0b0aa14af549992bf6df74b7046d806e"
-          
-          def api(endpoint, method="GET", data=None):
-              args = ["gh","api",base+endpoint,"-X",method]
-              if data is not None:
-                  args.extend(["--input","-"])
-              return json.loads(subprocess.check_output(args, input=json.dumps(data).encode() if data else None))
-          
-          def validate(asset_info):
-              assert asset_info["state"] == "uploaded" and asset_info["name"] == asset
-              assert asset_info["size"] == 40382361 and asset_info["digest"] == "sha256:" + digest
-          
-          def sha(data):
-              return hashlib.sha256(data).hexdigest()
-          
-          assert api("git/commits/"+source)["tree"]["sha"] == "036c3a2993f9d68d59357ac032e800b1a2601c14"
-          assert api("git/ref/heads/release-source/build-32")["object"]["sha"] == source
-          assert not any(r["tag_name"]==tag for r in api("releases?per_page=100"))
-          assert not api("git/matching-refs/tags/"+tag)
-          print("Source verified. Reading signed Build 31 and the binary patch.", flush=True)
-          subprocess.run(["gh","release","download","v0.9.1-alpha.3","-R",repo,"-p","LaluanMY-v0.9.1-alpha.3-build31.apk","-O","previous.apk"],check=True)
-          old = pathlib.Path("previous.apk").read_bytes()
-          assert sha(old)=="61a5509a4d239624d90dac92287baf915de27efa3eb00b8153231f4a53ea0919"
-          patch = b"".join(base64.b64decode(api("git/blobs/"+p)["content"]) for p in parts)
-          assert sha(patch)=="3167effa5cb21d8f6a1dd6cd0630a2abec6146db00b81bdc9ce3ff111d01059a"
-          plan,changed = patch.split(b"\n",1)
-          apk = b"".join((old,changed)[i][offset:offset+n] for i,offset,n in json.loads(plan))
-          assert len(apk)==40382361 and sha(apk)==digest
-          pathlib.Path(asset).write_bytes(apk)
-          tools = sorted(pathlib.Path(__import__("os").environ["ANDROID_HOME"],"build-tools").glob("*/apksigner"))
-          def signer(file):
-              output = subprocess.check_output([tools[-1],"verify","--print-certs",file],text=True)
-              return [line for line in output.splitlines() if "certificate SHA-256 digest:" in line]
-          previous = signer("previous.apk")
-          assert len(previous)==1 and signer(asset)==previous
-          print("APK matches Build 32 and has the Build 31 signer. Preparing draft.", flush=True)
-          release = api("releases","POST",dict(tag_name=tag,target_commitish=source,name="Laluan MY v0.9.1-alpha.4 (Build 32)",draft=True,prerelease=True,make_latest="false",body=notes))
-          endpoint = "releases/" + str(release["id"])
-          assert release["draft"] and not release["assets"]
-          subprocess.run(["gh","release","upload",tag,asset,"-R",repo],check=True)
-          draft = api(endpoint)
-          assert draft["draft"] and draft["tag_name"]==tag and draft["target_commitish"]==source and draft["prerelease"]
-          assert len(draft["assets"])==1
-          validate(draft["assets"][0])
-          print("Verified draft only. Release remains unpublished.", draft["id"])
+          def read(path):
+              return json.loads(subprocess.check_output(["gh","api",path]))
+          def verify(data):
+              assert data["tag_name"] == tag and data["target_commitish"] == source
+              assert data["prerelease"] and len(data["assets"]) == 1
+              apk = data["assets"][0]
+              assert apk["id"] == 958328771 and apk["state"] == "uploaded"
+              assert apk["name"] == "LaluanMY-v0.9.1-alpha.4-build32.apk" and apk["size"] == 40382361
+              assert apk["digest"] == "sha256:1802392c8441d1219afb4f5afbd6d3cc0b0aa14af549992bf6df74b7046d806e"
+          assert read(base+"git/ref/heads/release-source/build-32")["object"]["sha"] == source
+          assert not read(base+"git/matching-refs/tags/"+tag)
+          draft = read(endpoint)
+          assert draft["draft"] and not draft["published_at"]
+          verify(draft)
+          request = {"draft":False,"prerelease":True,"make_latest":"false"}
+          result = json.loads(subprocess.check_output(["gh","api",endpoint,"-X","PATCH","--input","-"],input=json.dumps(request).encode()))
+          verify(result)
+          assert result["published_at"] and not result["draft"]
+          print(result["html_url"])
