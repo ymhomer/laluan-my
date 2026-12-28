@@ -10,6 +10,7 @@ internal class GuidanceAudio(context: Context, private val interrupted: () -> Un
     private val manager = context.getSystemService(AudioManager::class.java)
     private var request: AudioFocusRequest? = null
     private var owner: String? = null
+    val speaking get() = owner?.startsWith("nav-")==true
     fun acquire(id: String, mode: String): Boolean {
         release()
         if (mode == "Mute guidance") return false

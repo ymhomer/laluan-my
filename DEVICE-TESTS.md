@@ -1,0 +1,69 @@
+# Laluan MY device acceptance plan
+
+Build 31 is an alpha. This document lists checks to run on Android. All rows begin unverified. Use a parked car, a passenger, an emulator or a controlled GPS replay for interactions. Record Android version, device, app version, locale, display size and provider status with each result. Avoid real home or work locations in shared test evidence.
+
+## Build 31 upgrade and navigation
+
+| Scenario | Expected result |
+| --- | --- |
+| Install over signed Build 30 | Preserve preferences, history and places. Verify Alpha 3 and Build 31 in About and Settings. |
+| Check an Alpha-only feed, then a feed with newer Beta and stable releases | Accept the next Alpha, prefer stable when available and exclude lower channels after promotion. Verify a newer version code is mandatory. |
+| Trigger repeated checks, defer, skip and check manually | Check on the home map. Confirm six-hour successful check interval, 24-hour defer, skipped badge and manual access. |
+| Interrupt Wi-Fi, restart the app and resume a partial download | Respect a user pause. Verify a full restart for HTTP 200 and correct range for HTTP 206. Confirm a wrong digest or different signing key blocks installation. |
+| Start guidance during download or before installation | Download pauses. The installer stays closed. End guidance, resume, check Android permission denial and successful confirmation separately. |
+| View the home map, preview, pin, search and guidance in both orientations | Check spacing at large text sizes. Select the attribution row or guidance info control. Open licences and history offline. Back returns to the prior page. |
+| Begin with A → B and select C | Add stop gives C → A → B. Add after destination gives A → B → C. Change destination gives A → C. Review, apply, undo within eight seconds and verify A → B. |
+| Arrive at a stop or end navigation during the Undo window | Old actions cannot restore an obsolete trip. Check that a failed recalculation preserves the active route. |
+
+## Build 31 priority checks
+
+| Scenario | Expected result |
+| --- | --- |
+| Upgrade the signed Build 29 with legacy Mute guidance and voice enabled | Silent appears. Unmute restores Full guidance and the media policy can be changed during guidance. |
+| Open + with no stops, one stop, two stops and five stops | The editor appears with one or more stops. Move the destination earlier. The final place takes its role. A sixth intermediate stop is blocked. |
+| Edit multiple stops, use the handle and the arrow buttons, remove and replace | Preview once. Check per-leg estimates against the displayed stop order. No change before Apply. |
+| Cancel from a review or close while the request is in flight | No late response replaces the route. Back returns one step, close dismisses the panel, the red × ends the trip. |
+| Leave a review for over two minutes or move 250 m before Apply | Reject the old review. Calculate a new one with a recent fix. |
+| Disconnect during route preview, then reconnect | The original itinerary remains. Retry the proposal. Undo a stop edit before the eight-second timeout. |
+| Switch apps while a review is pending, interrupt audio with a call, then reopen | Keep the committed route and discard pending requests. Check media recovery and instruction timing with speakers and Bluetooth. |
+| Reclaim the process after a checkpoint with two stops and an arrival marker | Resume the last committed plan, preserve gaps and recalculate with fresh GPS and network. Do not apply an unsaved draft. |
+| Choose each facility, filter and result, then rotate and go back | Inspect the pin, access label, list position, follow mode and action choices. Check the scope after arrival. |
+| Open the audio panel in landscape and Trip actions in portrait, including Tamil and 150% text | Check clipping, camera visibility, touch targets and keyboard behavior. |
+| Play media while testing audio | Try lower volume, pause and mix. Verify silent, alerts, effect toggles and voice priority separately. |
+
+## First session
+
+| Scenario | Expected result |
+| --- | --- |
+| Update the installed Build 28 test APK without uninstalling | The installation succeeds. Saved places, preferences and history remain. Older history entries without an original target omit Route again. |
+| Start with location denied, approximate only, then precise | The map and search remain usable. Guidance waits for precise permission. Denying permission during recovery returns to the map with a resumable trip. |
+| Select the phone language and switch among all five UI languages | Core controls change immediately. Road names and saved places remain unmodified. Try a second supported locale behind an unsupported primary one. |
+| Open Settings and try an installed offline voice, then a missing language | The sample uses the selected voice. The missing voice shows an availability message. Mixed audio, lowered volume, pause and mute respect the chosen mode. |
+
+## Route and guidance
+
+| Scenario | Expected result |
+| --- | --- |
+| Search a business, postcode, full street address, coordinates, Plus Code and supported map share | Verify the result pin visually. Nearby ranking is distinct from a confirmed driving time. A malformed URL is never searched as general text. |
+| Pick an address with alternative routes | Every option fits the overview. The active line is blue by day and cyan by night. Purple branches are selectable. A branch or chip change pauses auto-start and updates the time, distance and turns. |
+| Try a single route, avoidance preferences and a shared starting point | A single route has no stale purple line. A shared start does not silently replace the real GPS start. A failed request shows a retry path. |
+| Drive through a roundabout, ramp and parallel service road | The exit number is separate from the glyph. Lane hints disappear when position becomes uncertain. A single bad fix does not switch roads. Compare spoken and visible turns. |
+| Lose GPS for 20 seconds and restore it, then simulate a network outage during rerouting | The route becomes uncertain and stale lane hints disappear. Rejoining the original geometry can resume matching. A network recovery can request a fresh route. |
+| Rotate and resize during guidance and at a stop | The next instruction, current speed, red × and time remain reachable. No duplicate arrival or skipped stop. Check 320 dp width, 568 × 320 dp landscape, large text and a cutout. |
+| Tap Nearby, choose a map pin and close the panel | Matching row and marker are highlighted. Selecting a row focuses its location. Follow returns if it was active before inspection. |
+| Add, reorder, skip or remove a stop, then change the destination | Exercise one through five stops. A sixth and a duplicate are rejected. With the network disabled, a failed change leaves the previous itinerary intact. |
+| Receive a phone call, switch apps and lock the screen | Check notification visibility, call audio and the return to guidance. If the foreground service cannot run, confirm the paused and resume path. |
+| Navigate for at least one hour, including a theme transition | Compare battery, memory and frame pacing with Build 28 on the same phone. Confirm the full overview, route and markers survive style reload. |
+
+## Arrival and data
+
+1. Pass the destination slowly without touching the screen. Verify the flag and continued guidance. Open the live summary and close it. The original destination and guidance remain active.
+2. Route to parking or a second destination. Confirm a new ETA, the original arrival time and an accurate finish position. Use the red × to finish. Confirm exactly one history entry.
+3. End a different trip early after driving some distance. Compare its status, recorded distance and end time. Verify a stationary cancellation creates no empty trip.
+4. After a checkpoint, put the app in the background and simulate process reclamation. Resume from the planner if needed. Confirm trace segments, stops, elapsed time and the original arrival survive. Confirm a fresh fix and road request before following. Check a second restart after discarding the saved trip.
+5. Filter history by destination, open a record, collapse the sheet to inspect the whole path, then export GPX. Cancel once and save once. Open the file in a GPX viewer and confirm the GPS gap is split. Delete the local trip and verify the separately exported copy remains.
+6. Repeat with a clock-format change and an overnight trip. Confirm start and end dates are clear. Check settings, history, route selection and the arrival controls with TalkBack.
+
+## Beta decision
+
+Keep alpha status while device results are missing. Prioritize incorrect guidance, lost or duplicated trips, permission or lifecycle crashes, unreadable controls and voice interruptions. Document provider failures separately from app failures. Repeat relevant checks after each fix.

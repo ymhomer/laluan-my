@@ -1,5 +1,61 @@
 # Changelog
 
+## 0.9.1-alpha.3 · Build 31 — 2026-12-28
+
+### App updates
+
+- Check GitHub Releases from Settings or About. Follow Alpha updates until a higher channel becomes available. A Beta or stable installation will not be offered an Alpha.
+- Pause and resume an APK download, use optional automatic downloads on Wi-Fi, or defer a reminder by one day. Skipped versions remain accessible on a manual check.
+- Verify the release digest, application ID, version, signing certificate and device compatibility before opening the Android installer. Updates wait while guidance is active.
+
+### Navigation
+
+- Add a place as the next stop, append it after the original destination, or change the destination. Review the itinerary before applying.
+- Move the destination in Manage stops. The last place becomes the new destination. Undo an eligible route edit for eight seconds.
+
+### Maps and interface
+
+- Keep attribution separate from the map controls and collapse it to a map information control during guidance.
+- Find licence details, provider links, privacy information, credits and the offline release history in About.
+
+## 0.9.1-alpha.2 · Build 30 — 2026-12-28
+
+### Guidance and trip editing
+
+- Open Trip actions with **+**. Add a next stop, insert one before the destination, replace the destination, check alternatives for a direct trip, or manage the remaining stops.
+- Review a proposed route on the map. Check estimated arrival, time difference and individual legs. Choose **Apply changes** to replace the active route. Arrival, location and trip changes can invalidate a review.
+- Drag a stop by its handle or use the arrow buttons. Replace or remove a stop in the draft, then calculate once. Undo eligible stop edits or skips for eight seconds with a new calculation.
+- Use the map rail for tools, overview/follow and navigation audio. The red × ends navigation. Keep the parking and trip information shortcuts after arrival.
+- Browse fuel, EV charging, parking, food, rest areas, ATMs and pharmacies. Search along the route, near the current position or near the destination. Look for a straight-line label when road access is unverified.
+
+### Controls and audio
+
+- Use consistent action sheets, nested settings and return controls. Adjust compact guidance, left-side portrait controls, control visibility, the arrival shortcut and fuel hints.
+- Tap the speaker for Full guidance, Alerts only or Silent. Long-press to toggle silence. Select reduced volume, pause or mix independently of guidance. Media responses vary by player and device.
+- Adjust the voice and effect levels separately. Ten short local cues cover route, GPS, stop and arrival events. Fuel and turn cues are opt-in. Speech takes priority.
+- Keep the committed itinerary with each active trace checkpoint. On interruption the app drops an unconfirmed review, rejects late edits and keeps the last committed trip available for recovery.
+- Add checks for route edit validity, stop order, audio migration and cue cooldowns. The core label catalogue contains 270 entries across five languages.
+
+## 0.9.1-alpha.1 · Build 29 — 2026-12-28
+
+### Navigation
+
+- Compare alternate routes on the map before departure. Tap a separate purple branch or a route chip to switch and pause the countdown. See the estimated arrival time and the extra minutes relative to the fastest option.
+- Keep the arrival flag while showing the next leg’s live ETA, distance and progress when leaving for parking or another destination. The red × still ends the trip.
+- Keep the active itinerary until a revised route succeeds, including when moving, skipping or removing stops. Show numbered amber stops in route order. Reject duplicate stops within ten metres and late responses after the itinerary has changed.
+- Reject duplicate and invalid GPS readings. Hold an isolated large position jump for confirmation. Clear outdated lane hints on signal loss and let the app rejoin the existing road after a failed reroute.
+- Limit follow-mode route geometry to the next six kilometres plus the segment endpoint. Preserve the whole path in overview. Use the same vector turn symbols on map markers and guidance cards.
+- Respect the device clock format for ETA, adjust compass input for screen rotation and reevaluate automatic day/night mode during long sessions.
+- Test an installed offline voice from Settings. Continue eligible spoken prompts under the running navigation foreground service, subject to call and audio focus conditions.
+
+### Search and trips
+
+- Focus a selected nearby result on the map and return to follow mode when the panel closes if it was following. Search for parking near the current position after arrival.
+- Restore a saved trace and its stops, arrival and elapsed driving time. Insert a gap at recovery. Offer explicit deletion of an unfinished trip.
+- Search up to 100 local trips by destination, see total matching distance and plan a new route to the saved target. Older trips without a stored target remain readable.
+- Export a completed track to GPX using the system document picker. Keep gaps separate and omit unavailable point timestamps.
+- Expand core translations and add release metadata, language completeness, long-route, recovery, GPX and junction checks.
+
 ## 0.9.0-alpha.6 · Build 28 — 2026-12-27
 
 - Keep navigation active after arrival. Show the destination direction and distance after passing it. Use parking, trip information and route-back actions independently of the red × finish control.

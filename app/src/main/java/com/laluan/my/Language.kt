@@ -202,5 +202,168 @@ uturn|pusingan U|掉头|迴轉|திரும்பவும்
 Have you arrived?|Sudah tiba?|已到达？|已抵達？|வந்துவிட்டீர்களா?
 I’ve arrived|Saya sudah tiba|我已到达|我已抵達|வந்துவிட்டேன்
 Tap to return to guidance|Ketik untuk kembali|点击返回导航|點按返回導航|வழிகாட்டலுக்குத் திரும்பத் தொடவும்
-Laluan MY navigation|Navigasi Laluan MY|Laluan MY 导航|Laluan MY 導航|Laluan MY வழிகாட்டல்"""
+Laluan MY navigation|Navigasi Laluan MY|Laluan MY 导航|Laluan MY 導航|Laluan MY வழிகாட்டல்
+Restoring trip|Memulihkan perjalanan|正在恢复行程|正在恢復行程|பயணம் மீட்டெடுக்கப்படுகிறது
+Trip backup unavailable|Perjalanan gagal disandarkan|行程备份失败|行程備份失敗|பயணத்தைச் சேமிக்க முடியவில்லை
+Discard unfinished trip?|Buang perjalanan yang belum tamat?|删除未完成的行程？|刪除未完成的行程？|முடியாத பயணத்தை நீக்கவா?
+Follow app language|Ikut bahasa aplikasi|跟随应用语言|跟隨應用程式語言|செயலியின் மொழியைப் பயன்படுத்து
+Test voice|Uji suara|试听语音|試聽語音|குரலைச் சோதிக்கவும்
+Voice preview unavailable|Pratonton suara tidak tersedia|无法试听语音|無法試聽語音|குரல் மாதிரி கிடைக்கவில்லை
+Route again|Rancang semula|再次规划路线|再次規劃路線|மீண்டும் வழி தேடு
+Search trips|Cari perjalanan|搜索行程|搜尋行程|பயணங்களைத் தேடு
+Export GPX|Eksport GPX|导出 GPX|匯出 GPX|GPX ஏற்றுமதி
+GPX saved|GPX disimpan|已保存 GPX|已儲存 GPX|GPX சேமிக்கப்பட்டது
+Could not export trip|Gagal mengeksport perjalanan|无法导出行程|無法匯出行程|பயணத்தை ஏற்றுமதி செய்ய முடியவில்லை
+Clear all|Kosongkan semua|全部清除|全部清除|அனைத்தையும் நீக்கு
+Clear|Kosongkan|清除|清除|அழி
+Delete all trips?|Padam semua perjalanan?|删除全部行程？|刪除全部行程？|எல்லாப் பயணங்களையும் நீக்கவா?
+Delete this trip?|Padam perjalanan ini?|删除此行程？|刪除此行程？|இப்பயணத்தை நீக்கவா?
+Saved on this device · Last 100 trips|Disimpan pada peranti ini · 100 perjalanan terkini|仅保存在本机 · 最近 100 次行程|僅儲存在本機 · 最近 100 次行程|இந்தச் சாதனத்தில் சேமித்த கடைசி 100 பயணங்கள்
+No recorded trips yet.|Belum ada rekod perjalanan.|暂无行程记录|尚無行程紀錄|பயணப் பதிவுகள் இல்லை
+No matches|Tiada padanan|没有符合的结果|沒有符合的結果|பொருத்தங்கள் இல்லை
+Move stop earlier|Dahulukan hentian|提前停靠|提前停靠|நிறுத்தத்தை முன்னேற்று
+Remove stop|Buang hentian|移除停靠点|移除停靠點|நிறுத்தத்தை அகற்று
+Updating route|Mengemas kini laluan|正在更新路线|正在更新路線|வழி புதுப்பிக்கப்படுகிறது
+Enable precise location to follow a route.|Benarkan lokasi tepat untuk navigasi.|请开启精确定位以开始导航。|請開啟精確定位以開始導航。|வழிகாட்டலுக்குத் துல்லியமான இருப்பிடத்தை அனுமதிக்கவும்.
+Share the location from Maps or enter a place name|Kongsi lokasi dari Maps atau masukkan nama tempat|从地图分享位置或输入地点名称|從地圖分享位置或輸入地點名稱|வரைபடத்தில் இருந்து இடத்தைப் பகிரவும் அல்லது இடத்தின் பெயரை உள்ளிடவும்
+Could not read trip history.|Gagal membaca sejarah perjalanan.|无法读取行程记录|無法讀取行程紀錄|பயண வரலாற்றைப் படிக்க முடியவில்லை
+Could not save trip history.|Gagal menyimpan sejarah perjalanan.|无法保存行程记录|無法儲存行程紀錄|பயண வரலாற்றைச் சேமிக்க முடியவில்லை
+Searching mapped places…|Mencari tempat…|正在搜索地图…|正在搜尋地圖…|இடங்களைத் தேடுகிறது…
+Best match first|Padanan terbaik dahulu|优先显示最佳匹配|優先顯示最佳符合項目|சிறந்த பொருத்தம் முதலில்
+Nearby first · straight-line distance|Terdekat dahulu · jarak garis lurus|附近优先 · 直线距离|附近優先 · 直線距離|அருகில் முதலில் · நேர்கோட்டு தூரம்
+Searching nearby…|Mencari di sekitar…|正在搜索附近地点…|正在搜尋附近地點…|அருகில் தேடுகிறது…
+Checking road access…|Menyemak akses jalan…|正在检查道路入口…|正在檢查道路入口…|சாலை அணுகலைச் சரிபார்க்கிறது…
+Nearest · estimated driving time|Terdekat · anggaran masa memandu|最近 · 预计行驶时间|最近 · 預計行駛時間|அருகில் · மதிப்பிட்ட பயண நேரம்
+Along route · estimated detour|Sepanjang laluan · anggaran lencongan|沿途 · 预计绕行时间|沿途 · 預計繞行時間|வழியில் · கூடுதல் நேரம்
+Facility services unavailable · retry|Carian kemudahan gagal · cuba lagi|无法搜索设施 · 重试|無法搜尋設施 · 重試|வசதிகளைத் தேட முடியவில்லை · மீண்டும் முயல்க
+No fuel stations found · retry|Tiada stesen minyak · cuba lagi|未找到加油站 · 重试|找不到油站 · 重試|பெட்ரோல் நிலையம் காணவில்லை · மீண்டும் முயல்க
+No facilities found in available map data|Tiada kemudahan pada peta|地图中未找到设施|地圖中找不到設施|வரைபடத்தில் வசதிகள் இல்லை
+GPS unavailable|GPS tidak tersedia|GPS 不可用|GPS 無法使用|GPS கிடைக்கவில்லை
+Checking GPS|Menyemak GPS|检查定位中|檢查定位中|GPS சரிபார்க்கப்படுகிறது
+Route overview|Gambaran laluan|路线总览|路線總覽|வழிக் கண்ணோட்டம்
+Follow driving view|Ikut kenderaan|跟随车辆|跟隨車輛|வாகனத்தைப் பின்தொடர்
+Starts after 5 seconds with a fresh, precise GPS fix.|Bermula selepas 5 saat dengan lokasi GPS terkini yang tepat.|获取精确位置后，5 秒后自动开始。|取得精確位置後，5 秒後自動開始。|துல்லியமான GPS கிடைத்த 5 வினாடிகளில் தொடங்கும்.
+Routing preferences apply to the next route. Provider support varies.|Pilihan digunakan untuk laluan seterusnya, bergantung pada penyedia.|偏好将在下次规划时生效，视服务商支持而定。|偏好將在下次規劃時生效，視服務商支援而定。|அடுத்த வழிக்கான விருப்பங்கள் சேவை வழங்குநரைப் பொறுத்தவை.
+Usual route|Laluan biasa|常用路线|常用路線|வழக்கமான வழி
+Fastest|Terpantas|最快|最快|விரைவானது
+ATM|ATM|提款机|提款機|ஏடிஎம்
+Access unverified|Akses belum disahkan|入口未核实|入口未核實|அணுகல் உறுதியாகவில்லை
+Add before destination|Tambah sebelum destinasi|在终点前添加|在終點前新增|இலக்குக்கு முன் சேர்
+Alerts only|Amaran sahaja|仅提醒|僅提醒|எச்சரிக்கைகள் மட்டும்
+Along-route facilities|Kemudahan sepanjang laluan|沿途设施|沿途設施|வழியிலுள்ள வசதிகள்
+Any brand|Semua jenama|所有品牌|所有品牌|எல்லா நிறுவனங்களும்
+Apply changes|Gunakan perubahan|应用更改|套用變更|மாற்றங்களைப் பயன்படுத்து
+Arrival & trips|Ketibaan dan perjalanan|抵达与行程|抵達與行程|வருகையும் பயணங்களும்
+Auto-hide map controls|Sembunyi kawalan peta secara automatik|自动隐藏地图控件|自動隱藏地圖控制項|வரைபடக் கட்டுப்பாடுகளைத் தானாக மறை
+Check other routes|Semak laluan lain|查找其他路线|尋找其他路線|வேறு வழிகளைத் தேடு
+Compact guidance|Panduan ringkas|精简导航|精簡導航|சுருக்கமான வழிகாட்டல்
+Current location|Lokasi semasa|当前位置|目前位置|தற்போதைய இடம்
+Display|Paparan|显示|顯示|காட்சி
+EV|EV|充电|充電|மின்சாரம்
+Effects volume|Kelantangan kesan bunyi|音效音量|音效音量|ஒலி விளைவின் அளவு
+Exit|Susur keluar|出口|出口|வெளியேறும் வழி
+Fuel brand|Jenama minyak|油站品牌|油站品牌|எரிபொருள் நிறுவனம்
+Full guidance|Panduan penuh|完整语音|完整語音|முழு வழிகாட்டல்
+GPS recovered|GPS pulih|GPS 已恢复|GPS 已恢復|GPS மீண்டது
+Guidance stays active until you end the trip.|Panduan kekal aktif sehingga anda menamatkan perjalanan.|导航将持续至你结束行程。|導航將持續至你結束行程。|நீங்கள் பயணத்தை முடிக்கும் வரை வழிகாட்டல் தொடரும்.
+Hold and drag to reorder|Tekan lama dan seret untuk menyusun|长按并拖动排序|長按並拖曳排序|வரிசைப்படுத்த அழுத்திப் பிடித்து இழுக்கவும்
+Keep arrival marker|Kekalkan penanda ketibaan|保留抵达标记|保留抵達標記|வருகைக் குறியை வைத்திரு
+Left-hand controls in portrait|Kawalan kiri dalam mod potret|竖屏时在左侧显示控件|直向時在左側顯示控制項|செங்குத்துத் திரையில் இடப்புறக் கட்டுப்பாடுகள்
+Manage stops|Urus hentian|管理途经点|管理停靠點|நிறுத்தங்களை நிர்வகி
+Media playback|Main balik media|媒体播放|媒體播放|ஊடக இயக்கம்
+Move stop later|Alih hentian ke bawah|下移途经点|下移停靠點|நிறுத்தத்தைக் கீழே நகர்த்து
+Navigation|Navigasi|导航|導航|வழிசெலுத்தல்
+Navigation layout|Susun atur navigasi|导航布局|導航版面|வழிசெலுத்தல் அமைப்பு
+Near destination|Dekat destinasi|终点附近|終點附近|இலக்குக்கு அருகில்
+Near me|Dekat saya|我的附近|我的附近|எனக்கு அருகில்
+No alternative routes|Tiada laluan lain|暂无其他路线|暫無其他路線|வேறு வழிகள் இல்லை
+No saved places|Tiada tempat disimpan|暂无收藏地点|尚無已儲存的地點|சேமித்த இடங்கள் இல்லை
+Online searches and routes send locations to map providers.|Carian dan laluan dalam talian menghantar lokasi kepada penyedia peta.|在线搜索和路线规划会向地图服务商发送位置。|線上搜尋和路線規劃會向地圖服務商傳送位置。|இணையத் தேடல்களும் வழிகளும் வரைபட வழங்குநர்களுக்கு இடங்களை அனுப்பும்.
+Options|Pilihan|选项|選項|விருப்பங்கள்
+Personal|Peribadi|个人|個人|தனிப்பட்டவை
+Pharmacy|Farmasi|药房|藥房|மருந்தகம்
+Privacy & data|Privasi dan data|隐私与数据|隱私與資料|தனியுரிமையும் தரவும்
+Quick tools|Alat pantas|快捷工具|快捷工具|விரைவுக் கருவிகள்
+R&R|R&R|休息站|休息站|ஓய்விடம்
+Remove favorite|Buang kegemaran|取消收藏|移除收藏|விருப்பத்திலிருந்து நீக்கு
+Reorder|Susun semula|重新排序|重新排序|வரிசையை மாற்று
+Replace|Ganti|替换|取代|மாற்று
+Replace stop|Ganti hentian|替换途经点|更換停靠點|நிறுத்தத்தை மாற்று
+Resize panel|Ubah saiz panel|调整面板大小|調整面板大小|பகுதி அளவை மாற்று
+Review route|Semak laluan|预览路线|預覽路線|வழியைச் சரிபார்
+Route preferences|Pilihan laluan|路线偏好|路線偏好|வழி விருப்பங்கள்
+Save place|Simpan tempat|收藏地点|儲存地點|இடத்தைச் சேமி
+Saved places|Tempat disimpan|已收藏地点|已儲存的地點|சேமித்த இடங்கள்
+Share|Kongsi|分享|分享|பகிர்
+Show arrival shortcut|Papar pintasan ketibaan|显示抵达快捷键|顯示抵達快捷鍵|வருகைக் குறுக்குவழியைக் காட்டு
+Show fuel ahead|Papar stesen minyak di hadapan|显示前方油站|顯示前方油站|முன்னுள்ள எரிபொருள் நிலையத்தைக் காட்டு
+Silent|Senyap|静音|靜音|அமைதி
+Sound effects|Kesan bunyi|提示音|提示音|ஒலி விளைவுகள்
+Sound effects are muted|Kesan bunyi disenyapkan|提示音已静音|提示音已靜音|ஒலி விளைவுகள் முடக்கப்பட்டுள்ளன
+Stops updated|Hentian dikemas kini|途经点已更新|停靠點已更新|நிறுத்தங்கள் புதுப்பிக்கப்பட்டன
+Straight-line distance · access unverified|Jarak lurus · akses belum disahkan|直线距离 · 入口未核实|直線距離 · 入口未核實|நேர்க்கோட்டுத் தொலைவு · அணுகல் உறுதியாகவில்லை
+System|Sistem|系统|系統|அமைப்பு
+Then|Kemudian|然后前往|接著前往|பின்னர்
+Time difference|Perbezaan masa|时间变化|時間變化|நேர வேறுபாடு
+Toggle mute|Togol senyap|切换静音|切換靜音|ஒலியை மாற்று
+Trip actions|Tindakan perjalanan|行程操作|行程操作|பயணச் செயல்கள்
+Trips are saved on this device. GPX exports include precise locations.|Perjalanan disimpan pada peranti ini. Eksport GPX mengandungi lokasi tepat.|行程保存在本机。导出的 GPX 包含精确位置。|行程儲存在本機。匯出的 GPX 包含精確位置。|பயணங்கள் இந்தச் சாதனத்தில் சேமிக்கப்படும். GPX கோப்புகளில் துல்லியமான இடங்கள் உள்ளன.
+U-turn required|Perlu pusingan U|需要掉头|需要迴轉|யூ வளைவு தேவை
+Undo|Buat asal|撤销|復原|செயல்தவிர்
+AI-assisted development|Pembangunan dibantu AI|AI 辅助开发|AI 輔助開發|AI உதவியுடன் உருவாக்கம்
+Add after destination|Tambah selepas destinasi|添加到终点之后|加在終點之後|இலக்குக்குப் பிறகு சேர்
+After|Selepas|在此站之后|在此站之後|இதற்குப் பிறகு
+App updates|Kemas kini aplikasi|应用更新|應用程式更新|செயலி புதுப்பிப்புகள்
+Auto-download on Wi-Fi|Muat turun automatik melalui Wi-Fi|使用 Wi-Fi 自动下载|使用 Wi-Fi 自動下載|Wi-Fi வழியாகத் தானாகப் பதிவிறக்கு
+Automatic update checks|Semak kemas kini secara automatik|自动检查更新|自動檢查更新|தானாகப் புதுப்பிப்புகளைச் சரிபார்
+Built with|Dibina dengan|开发技术|開發技術|பயன்படுத்திய தொழில்நுட்பம்
+Check for updates|Semak kemas kini|检查更新|檢查更新|புதுப்பிப்புகளைச் சரிபார்
+Checking for updates|Menyemak kemas kini|正在检查更新|正在檢查更新|புதுப்பிப்புகள் சரிபார்க்கப்படுகின்றன
+Coverage and availability depend on third-party services.|Liputan dan ketersediaan bergantung pada perkhidmatan pihak ketiga.|覆盖范围与可用性取决于第三方服务。|涵蓋範圍與可用性取決於第三方服務。|சேவைப் பரப்பும் கிடைக்கும் தன்மையும் மூன்றாம் தரப்பைச் சார்ந்தவை.
+Creator & maintainer|Pencipta dan penyelenggara|开发与维护|開發與維護|உருவாக்கமும் பராமரிப்பும்
+Credits|Penghargaan|鸣谢|製作與致謝|நன்றிகள்
+Download interrupted|Muat turun terganggu|下载中断|下載中斷|பதிவிறக்கம் தடைப்பட்டது
+Download paused|Muat turun dijeda|下载已暂停|下載已暫停|பதிவிறக்கம் இடைநிறுத்தப்பட்டது
+Download update|Muat turun kemas kini|下载更新|下載更新|புதுப்பிப்பைப் பதிவிறக்கு
+Downloading|Memuat turun|正在下载|正在下載|பதிவிறக்குகிறது
+Finish navigation to update|Tamatkan navigasi untuk mengemas kini|请先结束导航再更新|請先結束導航再更新|புதுப்பிக்க வழிகாட்டலை முடிக்கவும்
+Guidance is an estimate. Follow road signs and local rules.|Panduan ialah anggaran. Patuhi papan tanda dan peraturan tempatan.|导航仅供参考。请遵守路标和当地法规。|導航僅供參考。請遵守路標和當地法規。|வழிகாட்டல் ஒரு மதிப்பீடு. சாலை அடையாளங்களையும் உள்ளூர் விதிகளையும் பின்பற்றவும்.
+Home, Work and favourites are stored on this device.|Rumah, tempat kerja dan kegemaran disimpan pada peranti ini.|家、工作地点和收藏保存在本机。|家、工作地點和收藏儲存在本機。|வீடு, வேலை மற்றும் பிடித்த இடங்கள் இச்சாதனத்தில் சேமிக்கப்படும்.
+Independent, non-profit open-source project|Projek sumber terbuka bebas tanpa keuntungan|独立非营利开源项目|獨立非營利開源專案|சுயாதீன இலாப நோக்கற்ற திறந்த மூலத் திட்டம்
+Install|Pasang|安装|安裝|நிறுவு
+Installed|Dipasang|已安装|已安裝|நிறுவப்பட்டது
+Installer unavailable|Pemasang tidak tersedia|无法打开安装程序|無法開啟安裝程式|நிறுவியைத் திறக்க முடியவில்லை
+Last checked|Semakan terakhir|上次检查|上次檢查|கடைசிச் சரிபார்ப்பு
+Last place is the destination|Tempat terakhir ialah destinasi|最后一站为终点|最後一站為終點|கடைசி இடமே இலக்கு
+Link unavailable|Pautan tidak tersedia|链接不可用|連結無法使用|இணைப்பைத் திறக்க முடியவில்லை
+Made in Malaysia|Buatan Malaysia|马来西亚制作|馬來西亞製作|மலேசியாவில் உருவாக்கப்பட்டது
+Map attribution|Kredit peta|地图来源与授权|地圖來源與授權|வரைபடத் தரவு ஆதாரங்கள்
+Map data|Data peta|地图数据|地圖資料|வரைபடத் தரவு
+Map tiles|Jubin peta|地图瓦片|地圖圖磚|வரைபடத் துண்டுகள்
+Maps & navigation|Peta dan navigasi|地图与导航|地圖與導航|வரைபடமும் வழிகாட்டலும்
+Maps and interface|Peta dan antara muka|地图与界面|地圖與介面|வரைபடமும் இடைமுகமும்
+Navigation services|Perkhidmatan navigasi|导航服务|導航服務|வழிகாட்டல் சேவைகள்
+Open-source licences|Lesen sumber terbuka|开源许可|開源授權|திறந்த மூல உரிமங்கள்
+Privacy & legal|Privasi dan undang-undang|隐私与法律|隱私與法律|தனியுரிமையும் சட்டமும்
+Project|Projek|项目|專案|திட்டம்
+Ready to install|Sedia dipasang|可安装|可以安裝|நிறுவத் தயார்
+Release history|Sejarah keluaran|版本历史|版本歷史|வெளியீட்டு வரலாறு
+Remind me later|Ingatkan saya kemudian|稍后提醒|稍後提醒|பிறகு நினைவூட்டு
+Reminder in 24 hours|Peringatan dalam 24 jam|24 小时后提醒|24 小時後提醒|24 மணி நேரத்தில் நினைவூட்டல்
+Report an issue|Laporkan masalah|报告问题|回報問題|சிக்கலைப் புகாரளி
+Resume download|Sambung muat turun|继续下载|繼續下載|பதிவிறக்கத்தைத் தொடரவும்
+Search|Cari|搜索|搜尋|தேடு
+Skip this version|Langkau versi ini|跳过此版本|略過此版本|இந்தப் பதிப்பைத் தவிர்
+Terms & disclaimer|Terma dan penafian|条款与免责声明|條款與免責聲明|விதிகளும் பொறுப்புத் துறப்பும்
+Trip updated|Perjalanan dikemas kini|行程已更新|行程已更新|பயணம் புதுப்பிக்கப்பட்டது
+Up to date|Versi terkini|已是最新版本|已是最新版本|சமீபத்திய பதிப்பு
+Update available|Kemas kini tersedia|发现新版本|發現新版本|புதுப்பிப்பு உள்ளது
+Update check failed|Semakan kemas kini gagal|检查更新失败|檢查更新失敗|புதுப்பிப்பைச் சரிபார்க்க முடியவில்லை
+Update checks contact GitHub without sending saved places or trip history.|Semakan kemas kini menghubungi GitHub tanpa menghantar tempat tersimpan atau sejarah perjalanan.|检查更新时会连接 GitHub，不会发送收藏或行程历史。|檢查更新時會連接 GitHub，不會傳送收藏或行程紀錄。|புதுப்பிப்பு சோதனை GitHub ஐ அணுகும். சேமித்த இடங்களும் பயண வரலாறும் அனுப்பப்படாது.
+Vector tile schema|Skema jubin vektor|矢量瓦片架构|向量圖磚架構|திசையன் வரைபட அமைப்பு
+Verification failed|Pengesahan gagal|验证失败|驗證失敗|சரிபார்ப்பு தோல்வி
+Verifying update|Mengesahkan kemas kini|正在验证更新|正在驗證更新|புதுப்பிப்பைச் சரிபார்க்கிறது
+Version skipped|Versi dilangkau|已跳过此版本|已略過此版本|பதிப்பு தவிர்க்கப்பட்டது
+What's new|Perubahan terkini|更新内容|更新內容|புதிய அம்சங்கள்
+Allow installation, then tap Install again|Benarkan pemasangan, kemudian ketik Pasang sekali lagi|请允许安装后再次点击安装|請允許安裝後再點選安裝|அனுமதி வழங்கிய பிறகு நிறுவு என்பதை மீண்டும் தட்டவும்"""
 }

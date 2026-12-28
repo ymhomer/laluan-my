@@ -1,0 +1,315 @@
+package com.laluan.my
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.app.Application
+import android.os.storage.StorageManager
+import androidx.core.net.toUri
+import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
+import androidx.compose.runtime.*
+import androidx.core.content.FileProvider
+import androidx.core.content.edit
+import androidx.core.content.pm.PackageInfoCompat
+import kotlinx.coroutines.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URI
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
+/** GitHub release assets are the catalogue. Trust for installation comes from the installed signer. */
+internal class AppUpdates private constructor(private val app:Application) {
+    companion object {
+        private var shared:AppUpdates?=null
+        @Synchronized fun get(application:Application)=shared ?: AppUpdates(application).also{shared=it}
+    }
+    private val prefs=app.getSharedPreferences("software", Context.MODE_PRIVATE)
+    private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
+    private val verifiedDir=File(app.filesDir,"verified-apk")
+    private fun apk(r:AppRelease)=File(verifiedDir,r.sha+".apk")
+    private fun partial(r:AppRelease)=File(app.filesDir,"update-"+r.sha+".part.apk")
+    private var task:Job?=null
+    var release by mutableStateOf(prefs.getString("release",null)?.let{raw->
+        runCatching { parseRelease(JSONObject(raw)) }.getOrNull()?.takeIf {
+            recommended(listOf(it),BuildConfig.VERSION_NAME,BuildConfig.VERSION_CODE)!=null
+        }
+    });private set
+    var automatic by mutableStateOf(prefs.getBoolean("automatic",true));private set
+    var wifiAuto by mutableStateOf(prefs.getBoolean("wifiAuto",false));private set
+    var lastCheck by mutableLongStateOf(prefs.getLong("checked",0));private set
+    private var skipped by mutableIntStateOf(prefs.getInt("skipped",0))
+    private var later by mutableLongStateOf(prefs.getLong("later",0))
+    var badge by mutableStateOf(false);private set
+    var status by mutableStateOf("");private set
+    var busy by mutableStateOf(false);private set
+    var downloading by mutableStateOf(false);private set
+    var speed by mutableLongStateOf(0);private set
+    var bytes by mutableLongStateOf(0);private set
+    var ready by mutableStateOf(false);private set
+    private var nextAttempt=0L
+    private var retryDownload=0L
+    private var paused=prefs.getBoolean("paused",false)
+    @Volatile private var blocked=false
+
+    private val cleanup:Job
+    init {
+        refresh()
+        // Remove the APK used for this upgrade even if automatic checks are disabled.
+        val cached=release
+        cleanup=scope.launch(Dispatchers.IO){cleanDownloads(cached)}
+    }
+    private fun cleanDownloads(keep:AppRelease?){
+        verifiedDir.listFiles()?.filter{it.name.matches(Regex("[0-9a-f]{64}[.]apk")) && it!=keep?.let(::apk)}?.forEach{it.delete()}
+        app.filesDir.listFiles()?.filter{it.name.matches(Regex("update-[0-9a-f]{64}[.]part[.]apk")) && it!=keep?.let(::partial)}?.forEach{it.delete()}
+    }
+    private fun refresh() {
+        val r=release
+        ready=r!=null && apk(r).length()==r.size
+        bytes=when { r==null->0L; ready->r.size; else->partial(r).length() }
+        badge=r!=null && r.build!=skipped && System.currentTimeMillis()>=later
+    }
+    fun auto(value:Boolean){automatic=value;prefs.edit{putBoolean("automatic",value)}}
+    fun wifi(value:Boolean){wifiAuto=value;prefs.edit{putBoolean("wifiAuto",value)}}
+    fun dismiss(skip:Boolean){
+        if(busy)return
+        skipped=if(skip)release?.build ?: 0 else 0
+        later=if(skip)0 else System.currentTimeMillis()+86400000L
+        prefs.edit { putInt("skipped",skipped);putLong("later",later) }
+        status=if(skip)"Version skipped" else "Reminder in 24 hours"
+        refresh()
+    }
+    fun pause(){
+        if(!downloading)return
+        paused=true
+        prefs.edit{putBoolean("paused",true)}
+        task?.cancel()
+    }
+    private fun onWifi():Boolean{
+        val network=app.getSystemService(ConnectivityManager::class.java) ?: return false
+        return network.getNetworkCapabilities(network.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true
+    }
+    fun trip(active:Boolean){
+        blocked=active
+        if(active && downloading)task?.cancel()
+    }
+    fun idle(){
+        if(busy || blocked)return
+        val now=System.currentTimeMillis()
+        refresh()
+        if(automatic && now>=nextAttempt && now-lastCheck !in 0L until 21600000L)check()
+        else if(automatic && wifiAuto && badge && !paused && !ready && now>=retryDownload && onWifi())download(true)
+    }
+
+    private fun parseRelease(o:JSONObject):AppRelease? {
+        if(o.optBoolean("draft",true) || o.optString("published_at").length<10)return null
+        val assets=o.optJSONArray("assets") ?: return null
+        val matches=(0 until assets.length()).mapNotNull{ index->
+            val a=assets.optJSONObject(index) ?: return@mapNotNull null
+            if(a.optString("state")!="uploaded")return@mapNotNull null
+            releaseAsset(o.optString("tag_name"),o.getBoolean("prerelease"),a.optString("name"),
+                a.optLong("size"),a.optString("digest"),o.optString("published_at"),o.optString("body"))
+        }
+        return matches.maxByOrNull{it.build}
+    }
+    private fun connection(uri:URI):HttpURLConnection {
+        return (uri.toURL().openConnection() as HttpURLConnection).apply{
+            instanceFollowRedirects=false
+            useCaches=false
+            connectTimeout=10000
+            readTimeout=18000
+            setRequestProperty("User-Agent","LaluanMY/"+BuildConfig.VERSION_NAME)
+            setRequestProperty("Accept-Encoding","identity")
+        }
+    }
+    private fun catalogue():Pair<AppRelease?,String?>{
+        val c=connection(URI("https://api.github.com/repos/$REPO/releases?per_page=100"))
+        try {
+            require(c.responseCode==200)
+            val raw=c.inputStream.bufferedReader(Charsets.UTF_8).use{input->
+                val buffer=CharArray(8192)
+                buildString {
+                    while(true){
+                        val n=input.read(buffer)
+                        if(n<0)break
+                        require(length+n<=4_000_000)
+                        append(buffer,0,n)
+                    }
+                }
+            }
+            val array=JSONArray(raw)
+            val items=(0 until array.length()).mapNotNull{
+                val o=array.getJSONObject(it)
+                parseRelease(o)?.let{r->r to o}
+            }
+            val best=recommended(items.map{it.first},BuildConfig.VERSION_NAME,BuildConfig.VERSION_CODE)
+            val record=items.firstOrNull{it.first==best}?.second?.apply{put("body",best?.notes)}?.toString()
+            return best to record
+        } finally { c.disconnect() }
+    }
+    fun check(){
+        if(busy || blocked)return
+        nextAttempt=System.currentTimeMillis()+900000L
+        busy=true
+        status="Checking for updates"
+        task=scope.launch {
+            try{
+                val (candidate,raw)=withContext(Dispatchers.IO){catalogue()}
+                if(candidate?.sha!=release?.sha){
+                    skipped=0;later=0;paused=false
+                    prefs.edit { remove("skipped");remove("later");remove("paused") }
+                }
+                release=candidate
+                lastCheck=System.currentTimeMillis()
+                prefs.edit{putLong("checked",lastCheck);putString("release",raw)}
+                refresh()
+                status=if(candidate==null)"Up to date" else "Update available"
+                withContext(Dispatchers.IO){cleanDownloads(candidate)}
+            } catch(_:Exception){ status="Update check failed" }
+            finally{busy=false}
+        }
+    }
+
+    private suspend fun transfer(r:AppRelease,wifiOnly:Boolean) {
+        val part=partial(r)
+        if(part.length()>r.size)require(part.delete())
+        val offset=part.length()
+        if(offset==r.size)return
+        val available=runCatching {
+            val storage=requireNotNull(app.getSystemService(StorageManager::class.java))
+            storage.getAllocatableBytes(storage.getUuidForPath(app.filesDir))
+        }.getOrElse { android.os.StatFs(app.filesDir.path).availableBytes }
+        require(available>r.size-offset+8_388_608L)
+        var uri=URI(r.url)
+        repeat(5){
+            currentCoroutineContext().ensureActive()
+            if(blocked || (wifiOnly && !onWifi()))throw CancellationException()
+            require(trustedDownload(uri))
+            val c=connection(uri)
+            if(offset>0)c.setRequestProperty("Range","bytes=$offset-")
+            try{
+                val code=c.responseCode
+                if(code in listOf(301,302,303,307,308)){
+                    uri=uri.resolve(requireNotNull(c.getHeaderField("Location")))
+                    return@repeat
+                }
+                if(code==416){part.delete();error("Invalid partial download")}
+                var count=resumeOffset(code,c.getHeaderField("Content-Range"),offset,r.size)
+                require(c.contentLengthLong<0 || c.contentLengthLong==r.size-count)
+                c.inputStream.use{input->
+                    FileOutputStream(part,count!=0L).use{out->
+                        val buffer=ByteArray(65536)
+                        var time=SystemClock.elapsedRealtime()
+                        var prev=count
+                        while(true){
+                            currentCoroutineContext().ensureActive()
+                            if(blocked)throw CancellationException()
+                            val n=input.read(buffer)
+                            if(n<0)break
+                            require(count+n<=r.size)
+                            out.write(buffer,0,n)
+                            count+=n
+                            val now=SystemClock.elapsedRealtime()
+                            if(now-time>=400){
+                                if(wifiOnly && !onWifi())throw CancellationException()
+                                val rate=(count-prev)*1000/(now-time)
+                                withContext(Dispatchers.Main){bytes=count;speed=rate}
+                                time=now;prev=count
+                            }
+                        }
+                        out.fd.sync()
+                    }
+                }
+                require(count==r.size)
+                return
+            }finally{c.disconnect()}
+        }
+        error("Redirect limit")
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verify(file:File,r:AppRelease):Boolean=runCatching {
+        require(file.length()==r.size)
+        val sha=MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input->
+            val buf=ByteArray(65536)
+            while(true){val n=input.read(buf);if(n<0)break;sha.update(buf,0,n)}
+        }
+        require(sha.digest().joinToString(""){"%02x".format(it)}==r.sha)
+        val pm=app.packageManager
+        val flags=if(Build.VERSION.SDK_INT>=28)PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val info=pm.getPackageArchiveInfo(file.path,flags) ?: return false
+        val current=pm.getPackageInfo(app.packageName,flags)
+        fun signers(item:PackageInfo) =
+            (if(Build.VERSION.SDK_INT>=28)item.signingInfo?.apkContentsSigners else item.signatures)?.toSet().orEmpty()
+        require(info.packageName==app.packageName && info.versionName==r.name)
+        require(PackageInfoCompat.getLongVersionCode(info)==r.build.toLong() && r.build>BuildConfig.VERSION_CODE)
+        require(info.applicationInfo!!.minSdkVersion<=Build.VERSION.SDK_INT)
+        require(signers(current).isNotEmpty() && signers(info)==signers(current))
+        ZipFile(file).use{z->
+            val abis=z.entries().asSequence().map{it.name}.filter{it.startsWith("lib/") && it.endsWith(".so")}.map{it.split('/')[1]}.toSet()
+            require(abis.isEmpty() || Build.SUPPORTED_ABIS.any{it in abis})
+        }
+        true
+    }.getOrDefault(false)
+
+    fun download(wifiOnly:Boolean=false){
+        val r=release ?: return
+        if(busy || blocked || ready)return
+        busy=true;downloading=true;speed=0;paused=false
+        prefs.edit { remove("paused") }
+        retryDownload=System.currentTimeMillis()+900000L
+        status="Downloading"
+        task=scope.launch{
+            try{
+                withContext(Dispatchers.IO){
+                    cleanup.join()
+                    transfer(r,wifiOnly)
+                    ensureActive()
+                    val part=partial(r)
+                    if(!verify(part,r)){part.delete();return@withContext}
+                    verifiedDir.mkdirs()
+                    require(part.renameTo(apk(r)))
+                }
+                refresh()
+                status=if(ready)"Ready to install" else "Verification failed"
+                if(!ready){paused=true;prefs.edit{putBoolean("paused",true)}}
+            }catch(_:CancellationException){status="Download paused"}
+            catch(_:Exception){status="Download interrupted"}
+            finally{downloading=false;busy=false;refresh()}
+        }
+    }
+
+    suspend fun install(context:Context,allowed:()->Boolean){
+        val r=release ?: return
+        if(busy || blocked || !allowed() || !ready)return
+        busy=true
+        try{
+            val file=apk(r)
+            status="Verifying update"
+            if(!withContext(Dispatchers.IO){verify(file,r)}){
+                file.delete();refresh();status="Verification failed";return
+            }
+            if(!allowed() || blocked)return
+            if(!app.packageManager.canRequestPackageInstalls()){
+                status="Allow installation, then tap Install again"
+                context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,("package:"+app.packageName).toUri()))
+                return
+            }
+            val uri=FileProvider.getUriForFile(app,app.packageName+".updates",file)
+            context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            status="Ready to install"
+        }catch(e:CancellationException){throw e}
+        catch(_:Exception){status="Installer unavailable"}
+        finally {busy=false}
+    }
+}

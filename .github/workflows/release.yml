@@ -1,0 +1,45 @@
+name: Audit published APK
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare verification tools
+        run: sdkmanager "build-tools;35.0.0"
+      - name: Read release and download APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$(jq -r .version PROJECT.json)"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            [[ "$GITHUB_REF" == "refs/tags/$tag" ]]
+          fi
+          mkdir -p build/release
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > build/published.json
+          gh release download "$tag" --pattern 'LaluanMY-v*-build*.apk' --dir build/release
+      - name: Verify published metadata and signature
+        env:
+          LALUAN_SIGNER_SHA256: ${{ vars.LALUAN_SIGNER_SHA256 }}
+        run: |
+          python3 tests/release_metadata.py build/release/*.apk --release build/published.json
+          cat build/audit/Release.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-audit
+          path: build/audit/
+          if-no-files-found: error

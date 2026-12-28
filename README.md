@@ -2,7 +2,23 @@
 
 A personal, non-profit, open-source Android navigation companion for Malaysia. Created and maintained by Alan Tan with AI assistance from ChatGPT and OpenAI Codex.
 
-**Current version:** 0.9.0 Alpha 6 · Build 28 (early testing)
+**Current version:** 0.9.1 Alpha 3 · Build 31 (early testing)
+
+## Try this build
+
+1. Choose a destination. If routing returns alternatives, tap a purple branch or a time chip to compare it with the blue route. This pauses auto-start. ETA uses the device clock and excludes live traffic.
+2. Open **+ → Trip actions** for stops, the destination or facilities. Tap a facility row to inspect the pin and **Options** to act. In **Manage stops**, use the handle or arrows to reorder the remaining places. The last place is the destination. Check the proposed route before choosing **Apply changes**. An unconfirmed review expires after two minutes or 250 metres of movement.
+3. After arrival, use **Parking** or continue to a new destination. The flag keeps the original arrival details. Close the information card to keep navigating. Use the red **×** to finish.
+4. Open **Trip history** next to Settings. Search for a destination, open a trip and choose **Route again** or **Export GPX**. Open **Where to?** to resume or discard an unfinished trip.
+5. Use **Settings → Navigation audio → Test voice** to check that a supported voice is installed. Voice selection defaults to the app language.
+
+## During a trip
+
+Tap the speaker to switch guidance mode or change how prompts interact with media. Long-press to mute or restore the previous mode. **Alerts only** uses enabled event sounds. **Silent** suppresses guidance and event sounds. Calls and spoken instructions take priority. Media ducking and pausing depend on the audio player.
+
+Use **Settings** to adjust the layout, fuel hints, language, arrival shortcut and sound effects. Find facilities under **+** or open Parking after arrival. The app checks road access for a limited shortlist when possible. Further entries and destination-area searches show straight-line distances.
+
+If guidance is interrupted, open **Where to? → Resume trip**. Recovery uses the last saved checkpoint and a fresh route calculation. Recent unsaved points and unconfirmed changes may be lost. A network connection and precise location are required. See [device checks](DEVICE-TESTS.md).
 
 ## Features
 
@@ -15,13 +31,30 @@ A personal, non-profit, open-source Android navigation companion for Malaysia. C
 - Responsive portrait, landscape and split-screen navigation layouts, with independent floating landscape guidance and ETA cards.
 - Up to four independent upcoming-turn pills within one kilometre, mapped lane and exit instructions, and a trip summary.
 - Arrival keeps guidance active. Tap the flag for arrival details or a route back. Use the parking control to find a place to park. The information icon opens a snapshot at arrival. Use the red × to finish and save the trip.
-- Use + during guidance to insert a stop, replace the destination, or select the next destination after arrival. Choose a saved place, search, or long press the map. Up to five intermediate stops are supported.
+- Use + during guidance to insert the next stop, append a new destination while keeping the old one as a stop, or replace the current destination. Undo a committed change within eight seconds while the trip is still active and before reaching a stop. Undo recalculates from your current position. Choose a saved place, search, or long press the map. Up to five intermediate stops are supported.
 - View on map links search results to numbered markers. Nearby facilities use the same numbering. Tap a marker to select the list entry. Use the row action to route.
 - Choose English, Bahasa Melayu, simplified or traditional Chinese, or Tamil. The default follows a supported phone language. Voice follows the app language by default, with an independent override for installed offline voices. Some specialist screens and provider messages use English.
 
 ## Downloads
 
-Download the signed Android package from [GitHub Releases](https://github.com/ymhomer/laluan-my/releases). Android 8.0 (API 26) or later is required. This alpha is intended for testing; real-world guidance, road coverage, layout and external service availability will vary. Verify the route and follow road signs. There is no live traffic or live traffic-light phase feed.
+Published APKs appear under [GitHub Releases](https://github.com/ymhomer/laluan-my/releases). The version in this source tree may be newer. Android 8.0 (API 26) or later is required. This alpha is intended for testing; real-world guidance, road coverage, layout and external service availability will vary. Verify the route and follow road signs. There is no live traffic or live traffic-light phase feed.
+
+## Software updates
+
+Install Build 31 over the existing signed test app once. From this build onward, **Settings → App updates** and **About → App updates** show the installed version, latest check, release notes and download progress. **About → What's new** works offline. The home map credit and the information icon in guidance open the same attribution page.
+
+- Automatic checks are enabled by default. Checks contact the public GitHub Releases API while the app is in the foreground on the map, at most once every six hours after a successful check. Failed checks back off for 15 minutes. A manual check is available. Checks send no trip data.
+- An Alpha installation accepts newer Alpha builds. A compatible stable release takes priority, followed by RC, Beta and Alpha. After upgrading, the app excludes lower channels. No channel selector is required.
+- The Settings badge can be deferred for 24 hours or hidden for the suggested build. Manual checks still show skipped builds. Wi-Fi auto-download is optional and off by default. Transfers can pause and resume. Starting guidance interrupts downloads.
+- Installation requires an explicit tap. Android may ask to allow installs from this app. Return and tap Install again. The APK must match the release digest, package, version and installed signing certificate and support the device. Keep the old app installed if validation fails.
+- Existing data-only service configuration is independent. This updater handles APKs only.
+
+### Publishing an update
+
+1. Increment the Android version code for every build. Match the version and build in PROJECT.json, Gradle, user agents and the first CHANGELOG.md entry. Keep the same signing key outside Git.
+2. Publish a GitHub release from the matching commit. Use a tag such as `v0.9.1-alpha.3`, mark Alpha, Beta and RC as pre-releases and leave that flag clear for stable. Attach **LaluanMY-v0.9.1-alpha.3-build31.apk** for this build. Use the corresponding tag and filename for later builds. Keep one current signed APK per release.
+3. The app reads the latest 100 public release entries, including pre-releases, and requires the uploaded asset's SHA-256 digest. Drafts and unsigned CI outputs are unsuitable for distribution. The client uses GitHub release data directly.
+4. Run `python3 tests/release_metadata.py path/to/LaluanMY-v0.9.1-alpha.3-build31.apk` with ANDROID_HOME and Build Tools 35.0.0 to audit a local package. The read-only **Audit published APK** workflow also checks published metadata on release, or manually from a matching ref. It saves release.json and Release.md in a workflow artifact. Optionally set the repository variable LALUAN_SIGNER_SHA256 to the public certificate fingerprint to pin the CI signer. The app always checks its own signer.
 
 ## Build from source
 
@@ -31,7 +64,7 @@ Use Android Studio or JDK 17 with Android SDK Platform 36 and Build Tools 35.0.0
 ./gradlew :app:assembleDebug
 ```
 
-The debug APK is generated at `app/build/outputs/apk/debug/app-debug.apk`. On Windows, use `gradlew.bat` in place of `./gradlew`. Debug builds use the local Android debug signing key. The local Alpha 6 test APK uses the existing test signing key. Signing files stay outside the repository. GitHub Actions builds an unsigned release for review.
+The debug APK is generated at `app/build/outputs/apk/debug/app-debug.apk`. On Windows, use `gradlew.bat` in place of `./gradlew`. Debug builds use the local Android debug signing key. The local Build 31 APK uses the existing test signing key. Signing files stay outside the repository. GitHub Actions builds an unsigned release for review.
 
 ## Technology and services
 
@@ -51,9 +84,13 @@ Internet access is required for online search, routing and uncached map data. Th
 
 Home, Work, favorites, recent destinations, settings and trip checkpoints are stored on the device. Relevant location coordinates, route requests and search text are sent to configured service providers as needed. Optional data-only service configuration checks can be disabled. Navigation needs location permission and uses an active-trip foreground service. The app observes ordinary audio mode for optional call indications; it does not collect caller identity or phone state. The project does not operate an analytics service.
 
+While navigating, the app saves an active trace in private storage about every 20 seconds and at lifecycle or itinerary changes. Recovery may lose the last unsaved fixes. After process death, guidance needs a fresh position and online route calculation. Time spent with the process stopped is excluded from the recovered elapsed time. A new trip replaces the unfinished one. Only the latest 100 saved trips are kept.
+
+GPX export writes the recorded coordinates, destination name, stops and available arrival and finish points to the document provider you choose. A cloud folder may sync the file. Exported copies remain there after deletion from trip history. Share these files only if you intend to share the locations.
+
 ## Checks
 
-Run `./gradlew :app:assembleRelease :app:lintVitalRelease` and `python3 tests/check_guidance.py` with the SDK and Gradle 8.13 available. The standalone checks cover synthetic GPS fixes, routes, history, fuel hints and language selection. See the [changelog](CHANGELOG.md) for the release history.
+Run `./gradlew :app:assembleRelease :app:lintRelease` and `python3 tests/check_guidance.py` with the SDK and Gradle 8.13 available. The standalone checks cover synthetic GPS fixes, routes, history, fuel hints and language selection. Run the [device acceptance plan](DEVICE-TESTS.md) before considering a beta. See the [changelog](CHANGELOG.md) for the release history.
 
 ## Feedback and contributions
 
