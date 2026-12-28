@@ -11,8 +11,8 @@ android {
         applicationId = "com.laluan.my"
         minSdk = 26
         targetSdk = 35
-        versionCode = 31
-        versionName = "0.9.1-alpha.3"
+        versionCode = 32
+        versionName = "0.9.1-alpha.4"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
     buildFeatures { compose = true; buildConfig = true }

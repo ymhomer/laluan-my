@@ -38,7 +38,7 @@ classpath = os.pathsep.join(str(item) for item in [
 sources = [
     "RouteProgress", "TripHistory", "GuidancePresentation", "RerouteDirection",
     "FuelGuidance", "UsualRoute", "SharedDestination", "PlusCode", "PlaceSearch",
-    "Language", "TripEdit", "TripActions", "ReleasePolicy", "JunctionGuidance", "TripExport",
+    "Language", "TripEdit", "TripActions", "ForegroundRecovery", "ReleasePolicy", "JunctionGuidance", "TripExport",
 ]
 checks = sorted((root / "tests").glob("*Check.kt"))
 assert checks

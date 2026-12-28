@@ -2,7 +2,7 @@
 
 A personal, non-profit, open-source Android navigation companion for Malaysia. Created and maintained by Alan Tan with AI assistance from ChatGPT and OpenAI Codex.
 
-**Current version:** 0.9.1 Alpha 3 · Build 31 (early testing)
+**Current version:** 0.9.1 Alpha 4 · Build 32 (early testing)
 
 ## Try this build
 
@@ -11,6 +11,10 @@ A personal, non-profit, open-source Android navigation companion for Malaysia. C
 3. After arrival, use **Parking** or continue to a new destination. The flag keeps the original arrival details. Close the information card to keep navigating. Use the red **×** to finish.
 4. Open **Trip history** next to Settings. Search for a destination, open a trip and choose **Route again** or **Export GPX**. Open **Where to?** to resume or discard an unfinished trip.
 5. Use **Settings → Navigation audio → Test voice** to check that a supported voice is installed. Voice selection defaults to the app language.
+
+## Returning to the map
+
+After switching apps, the map resumes and guidance controls reappear. The controls reserve space for Android's navigation bar on the bottom or side. If you see **Restoring trip**, you can choose **Back to map** without deleting the saved trip. Choose **Retry** after an eight-second timeout, or use **Where to?** to resume later. If the map style is still loading after 15 seconds in the foreground, tap **Map unavailable · retry** to try again.
 
 ## During a trip
 
@@ -41,7 +45,7 @@ Published APKs appear under [GitHub Releases](https://github.com/ymhomer/laluan-
 
 ## Software updates
 
-Install Build 31 over the existing signed test app once. From this build onward, **Settings → App updates** and **About → App updates** show the installed version, latest check, release notes and download progress. **About → What's new** works offline. The home map credit and the information icon in guidance open the same attribution page.
+If you have Build 30 or earlier, install the signed Build 32 APK over the existing app. Starting with Build 31, **Settings → App updates** and **About → App updates** show the installed version, latest check, release notes and download progress. **About → What's new** works offline. The home map credit and the information icon in guidance open the same attribution page.
 
 - Automatic checks are enabled by default. Checks contact the public GitHub Releases API while the app is in the foreground on the map, at most once every six hours after a successful check. Failed checks back off for 15 minutes. A manual check is available. Checks send no trip data.
 - An Alpha installation accepts newer Alpha builds. A compatible stable release takes priority, followed by RC, Beta and Alpha. After upgrading, the app excludes lower channels. No channel selector is required.
@@ -52,9 +56,9 @@ Install Build 31 over the existing signed test app once. From this build onward,
 ### Publishing an update
 
 1. Increment the Android version code for every build. Match the version and build in PROJECT.json, Gradle, user agents and the first CHANGELOG.md entry. Keep the same signing key outside Git.
-2. Publish a GitHub release from the matching commit. Use a tag such as `v0.9.1-alpha.3`, mark Alpha, Beta and RC as pre-releases and leave that flag clear for stable. Attach **LaluanMY-v0.9.1-alpha.3-build31.apk** for this build. Use the corresponding tag and filename for later builds. Keep one current signed APK per release.
+2. Publish a GitHub release from the matching commit. Use a tag such as `v0.9.1-alpha.4`, mark Alpha, Beta and RC as pre-releases and leave that flag clear for stable. Attach **LaluanMY-v0.9.1-alpha.4-build32.apk** for this build. Use the corresponding tag and filename for later builds. Keep one current signed APK per release.
 3. The app reads the latest 100 public release entries, including pre-releases, and requires the uploaded asset's SHA-256 digest. Drafts and unsigned CI outputs are unsuitable for distribution. The client uses GitHub release data directly.
-4. Run `python3 tests/release_metadata.py path/to/LaluanMY-v0.9.1-alpha.3-build31.apk` with ANDROID_HOME and Build Tools 35.0.0 to audit a local package. The read-only **Audit published APK** workflow also checks published metadata on release, or manually from a matching ref. It saves release.json and Release.md in a workflow artifact. Optionally set the repository variable LALUAN_SIGNER_SHA256 to the public certificate fingerprint to pin the CI signer. The app always checks its own signer.
+4. Run `python3 tests/release_metadata.py path/to/LaluanMY-v0.9.1-alpha.4-build32.apk` with ANDROID_HOME and Build Tools 35.0.0 to audit a local package. The read-only **Audit published APK** workflow also checks published metadata on release, or manually from a matching ref. It saves release.json and Release.md in a workflow artifact. Optionally set the repository variable LALUAN_SIGNER_SHA256 to the public certificate fingerprint to pin the CI signer. The app always checks its own signer.
 
 ## Build from source
 
@@ -64,7 +68,7 @@ Use Android Studio or JDK 17 with Android SDK Platform 36 and Build Tools 35.0.0
 ./gradlew :app:assembleDebug
 ```
 
-The debug APK is generated at `app/build/outputs/apk/debug/app-debug.apk`. On Windows, use `gradlew.bat` in place of `./gradlew`. Debug builds use the local Android debug signing key. The local Build 31 APK uses the existing test signing key. Signing files stay outside the repository. GitHub Actions builds an unsigned release for review.
+The debug APK is generated at `app/build/outputs/apk/debug/app-debug.apk`. On Windows, use `gradlew.bat` in place of `./gradlew`. Debug builds use the local Android debug signing key. The local Build 32 APK uses the existing test signing key. Signing files stay outside the repository. GitHub Actions builds an unsigned release for review.
 
 ## Technology and services
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.1-alpha.4 · Build 32 — 2026-12-28
+
+### Returning to the app
+
+- Keep controls clear of the system navigation area, including three-button navigation and side bars in landscape. Refresh the layout on window focus and configuration changes.
+- Pause and resume the map renderer with the activity. Refresh the camera and pending overlays on return. Show hidden navigation controls again when returning to guidance.
+- Offer a retry if the map style takes too long to load.
+
+### Trip recovery
+
+- Return to the map during trip restoration, or retry after an eight-second timeout. Keep the saved trip available.
+- Ignore stale read results after cancellation or retry. Resume guidance only when the activity is ready.
+
 ## 0.9.1-alpha.3 · Build 31 — 2026-12-28
 
 ### App updates

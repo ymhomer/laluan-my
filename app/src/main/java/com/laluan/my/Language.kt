@@ -203,6 +203,9 @@ Have you arrived?|Sudah tiba?|已到达？|已抵達？|வந்துவிட
 I’ve arrived|Saya sudah tiba|我已到达|我已抵達|வந்துவிட்டேன்
 Tap to return to guidance|Ketik untuk kembali|点击返回导航|點按返回導航|வழிகாட்டலுக்குத் திரும்பத் தொடவும்
 Laluan MY navigation|Navigasi Laluan MY|Laluan MY 导航|Laluan MY 導航|Laluan MY வழிகாட்டல்
+Back to map|Kembali ke peta|返回地图|返回地圖|வரைபடத்திற்குத் திரும்பு
+Could not restore trip|Perjalanan tidak dapat dipulihkan|无法恢复行程|無法恢復行程|பயணத்தை மீட்டெடுக்க முடியவில்லை
+Your saved trip has not been cleared.|Perjalanan tersimpan anda belum dipadamkan.|已保留您保存的行程。|已保留您儲存的行程。|உங்கள் சேமித்த பயணம் நீக்கப்படவில்லை.
 Restoring trip|Memulihkan perjalanan|正在恢复行程|正在恢復行程|பயணம் மீட்டெடுக்கப்படுகிறது
 Trip backup unavailable|Perjalanan gagal disandarkan|行程备份失败|行程備份失敗|பயணத்தைச் சேமிக்க முடியவில்லை
 Discard unfinished trip?|Buang perjalanan yang belum tamat?|删除未完成的行程？|刪除未完成的行程？|முடியாத பயணத்தை நீக்கவா?

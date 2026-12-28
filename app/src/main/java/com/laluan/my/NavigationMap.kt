@@ -38,8 +38,14 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
     private val view: MapView
     private var renderer: MapLibreMap? = null
     private var loadedStyle: Style? = null
-    private var closed = false
-    private var paused=false
+    private val lifecycle:MapLifecycle
+    private val closed get()=lifecycle.closed
+    private val paused get()=!lifecycle.resumed
+    private var stylePending=false
+    private var overlaysPending=false
+    private val styleTimeout=Runnable {
+        if(!paused && loadedStyle==null && status=="Loading map")status="Map unavailable · retry"
+    }
     private var desiredCamera = CameraPosition.Builder().target(LatLng(3.035,101.445)).zoom(12.0).build()
     private var pendingFit: List<GeoPoint>? = null
     private var followPerspective = false
@@ -116,6 +122,7 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
         personalMarkers=markers;renderPersonal()
     }
     private fun renderPersonal(){
+        if(paused)return
         val style=loadedStyle?:return
         val points=JSONArray()
         if(zoom>=11 && !driving && summary==null && sharedStart==null)personalMarkers.forEach{marker->
@@ -155,6 +162,7 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
         renderAlternatives()
     }
     private fun renderAlternatives(){
+        if(paused){overlaysPending=true;return}
         val source=loadedStyle?.getSourceAs<GeoJsonSource>("alternatives")?:return
         val features=JSONArray()
         alternatives.forEach{(index,path)->
@@ -178,6 +186,7 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
     }
 
     private fun renderResults(){
+        if(paused){overlaysPending=true;return}
         val style=loadedStyle?:return
         val features=JSONArray()
         resultPoints.forEachIndexed{index,location->
@@ -236,6 +245,7 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
     }
 
     private fun renderHistory() {
+        if(paused){overlaysPending=true;return}
         val style = loadedStyle ?: return
         val trip = summary
         val mark=if(trip!=null)trip.arrival else liveMark
@@ -269,9 +279,10 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
         try{org.maplibre.android.offline.OfflineManager.getInstance(context).setMaximumAmbientCacheSize(96L*1024*1024,null)}catch(_:Exception){}
 
         view=MapView(context)
+        lifecycle=MapLifecycle(view::onStart,::resumeView,view::onPause,view::onStop,view::onDestroy)
         addView(view,LayoutParams(-1,-1))
         view.onCreate(null)
-        view.addOnDidFailLoadingMapListener { if(!closed)status="Map unavailable · retry" }
+        view.addOnDidFailLoadingMapListener { if(!closed && loadedStyle==null)status="Map unavailable · retry" }
         view.getMapAsync { map ->
             if(closed)return@getMapAsync
             renderer=map
@@ -313,16 +324,22 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
                 if(reason==MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE){followPerspective=false;onInteraction?.invoke();renderRoute()}
             }
             map.addOnCameraIdleListener {
+                if(paused)return@addOnCameraIdleListener
                 map.cameraPosition.target?.let{center=GeoPoint(it.latitude,it.longitude);if(!followPerspective)desiredCamera=map.cameraPosition;onViewportIdle?.invoke(center,zoom);renderPersonal()}
             }
-            map.moveCamera(CameraUpdateFactory.newCameraPosition(desiredCamera))
+            if(!paused)map.moveCamera(CameraUpdateFactory.newCameraPosition(desiredCamera))
             loadStyle()
         }
     }
     private var styleRequest=0L
     private fun loadStyle(){
-        val map=renderer?:return
+        if(closed)return
         val request=++styleRequest
+        if(paused){stylePending=true;return}
+        val map=renderer?:return
+        stylePending=false
+        removeCallbacks(styleTimeout)
+        postDelayed(styleTimeout,15000L)
         status="Loading map";loadedStyle=null
         map.setStyle(Style.Builder().fromUri(if(nightMode)nightStyle else dayStyle)) { style ->
             if(closed || request!=styleRequest)return@setStyle
@@ -389,6 +406,7 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
             style.addLayer(SymbolLayer("result-numbers","results").withProperties(
                 textField(org.maplibre.android.style.expressions.Expression.get("label")),
                 textSize(12f),textColor(Color.WHITE),textAllowOverlap(true),textIgnorePlacement(true)))
+            removeCallbacks(styleTimeout)
             loadedStyle=style
             renderAlternatives()
             renderResults()
@@ -519,7 +537,7 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
     fun fit(points:List<GeoPoint>){
         if(points.isEmpty())return
         val map=renderer
-        if(map==null || width==0 || height==0){pendingFit=points;return}
+        if(paused || map==null || width==0 || height==0){pendingFit=points;return}
         pendingFit=null;followPerspective=false
         val distinct=points.distinct()
         if(distinct.size<2){
@@ -550,11 +568,46 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
         pendingFit?.let{post{if(!closed)fit(it)}}
         if(driving && followPerspective && (w!=oldw||h!=oldh))post{if(!closed && followPerspective)applyDrivingCamera(false)}
     }
-    fun start(){view.onStart()}
-    fun resume(){view.onResume();paused=false;if(summary!=null)summary?.let{fit(summaryPoints(it))} else if(driving && followPerspective)applyDrivingCamera(false)else applyCamera(desiredCamera);renderRoute();renderPersonal();renderManeuvers();renderSignals()}
-    fun pause(){paused=true;view.onPause()}
-    fun stop(){view.onStop()}
+    private fun resumeView(){
+        view.onResume()
+        if(stylePending)loadStyle()
+        if(status=="Loading map"){
+            removeCallbacks(styleTimeout)
+            postDelayed(styleTimeout,15000L)
+        }
+        val trip=summary
+        val fitPoints=pendingFit
+        when {
+            trip!=null -> fit(summaryPoints(trip))
+            fitPoints!=null -> fit(fitPoints)
+            driving && followPerspective -> applyDrivingCamera(false)
+            else -> applyCamera(desiredCamera)
+        }
+        if(overlaysPending){
+            overlaysPending=false
+            renderAlternatives()
+            renderHistory()
+            renderResults()
+        }
+        renderRoute()
+        renderPersonal()
+        renderManeuvers()
+        renderSignals()
+        renderer?.triggerRepaint()
+    }
+    fun start()=lifecycle.start()
+    fun resume()=lifecycle.resume()
+    fun pause(){
+        removeCallbacks(styleTimeout)
+        lifecycle.pause()
+    }
+    fun stop()=lifecycle.stop()
     fun lowMemory(){view.onLowMemory()}
     fun save(out:Bundle){view.onSaveInstanceState(out)}
-    fun close(){if(!closed){closed=true;loadedStyle=null;renderer=null;view.onDestroy()}}
+    fun close(){
+        removeCallbacks(styleTimeout)
+        loadedStyle=null
+        renderer=null
+        lifecycle.close()
+    }
 }

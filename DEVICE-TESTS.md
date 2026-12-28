@@ -1,8 +1,24 @@
 # Laluan MY device acceptance plan
 
-Build 31 is an alpha. This document lists checks to run on Android. All rows begin unverified. Use a parked car, a passenger, an emulator or a controlled GPS replay for interactions. Record Android version, device, app version, locale, display size and provider status with each result. Avoid real home or work locations in shared test evidence.
+Build 32 is an alpha. This document lists checks to run on Android. All rows begin unverified. Use a parked car, a passenger, an emulator or a controlled GPS replay for interactions. Record Android version, device, app version, locale, display size and provider status with each result. Avoid real home or work locations in shared test evidence.
 
-## Build 31 upgrade and navigation
+## Build 32 foreground recovery
+
+Test on a three-button phone and a gesture-navigation phone. Cover Android 15 or later and an older supported release. If a check fails, record the screen, navigation mode and whether the map, app buttons and Android Back each respond. Distinguish a blank map from a frozen app.
+
+| Scenario | Expected result |
+| --- | --- |
+| Install signed Build 32 over signed Build 31 | About and Settings show Alpha 4 and Build 32. Places, preferences and history survive. |
+| Switch between Home, Recents and the app 20 times, then lock and unlock | The search bar, route actions and end button remain visible and tappable above the system bar. The map pans and zooms. |
+| Rotate while away, return in both landscape directions, then rotate back | No overlap with side navigation buttons, display cutouts or the bottom bar. No accumulated blank margin. |
+| Enter search with the keyboard open, leave, return, then dismiss the keyboard | Search and the last result remain reachable without a second bottom gap. |
+| Open and dismiss a system permission prompt, notification shade or split-screen pane | The map and overlay controls respond even after losing focus without a full stop. |
+| Return to active guidance with and without background guidance enabled | Check destination, remaining stops, follow mode, tool visibility and refreshed location. Expect one voice prompt per event and one trip record. |
+| Restore an unfinished trip after Android reclaims the process | The trip resumes only in the foreground. Close the restore dialog using Back or Back to map. Verify the saved trip is still offered. |
+| In a test build, delay a trip read beyond eight seconds, retry and allow the old result to finish | The retry remains active. The earlier result cannot replace the route or reopen guidance after cancellation. |
+| Start with an unreachable map style, then reconnect | A retry becomes available on failure or after 15 foreground seconds. Retry loads the map and retains route controls. |
+
+## Build 31 upgrade and navigation (regression reference)
 
 | Scenario | Expected result |
 | --- | --- |

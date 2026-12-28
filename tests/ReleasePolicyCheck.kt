@@ -7,6 +7,9 @@ fun main() {
     fun build(version:String, code:Int, pre:Boolean=true, hash:String=digest) =
         releaseAsset("v$version",pre,"LaluanMY-v$version-build$code.apk",100,hash,"2026-12-28","")
     val current="0.9.1-alpha.3"
+    val patch=build(current,32)!!
+    check(recommended(listOf(patch),current,31)==patch)
+    check(recommended(listOf(patch),current,32)==null)
     val alpha=build("0.9.1-alpha.4",32)!!
     val beta=build("0.9.1-beta.1",33)!!
     val rc=build("0.9.1-rc.1",34)!!

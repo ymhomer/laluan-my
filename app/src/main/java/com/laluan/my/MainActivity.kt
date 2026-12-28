@@ -4,6 +4,10 @@ import androidx.core.content.edit
 
 import android.Manifest
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
@@ -123,7 +127,7 @@ class MainActivity : ComponentActivity() {
     private var audioMode by mutableStateOf("Reduce media volume")
     private var searchFocusRequest by mutableStateOf(0)
     private var foregroundVisible=false
-    private var mapResumed=false
+    private var screenResumed by mutableStateOf(false)
     private var restoreGuidancePending=false
     private var restorePreviewPending=false
     private var lastDrivingZoom=16
@@ -184,7 +188,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     @Suppress("DEPRECATION")
-    override fun onRetainCustomNonConfigurationInstance():Any?=captureTrip()
+    override fun onRetainCustomNonConfigurationInstance():Any?=if(recovering)null else captureTrip()
 
     private var searchFocused by mutableStateOf(false)
     private var clearSearchFocus by mutableStateOf(0)
@@ -787,9 +791,10 @@ class MainActivity : ComponentActivity() {
         val hour=java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         nightMode=themeMode=="Night" || themeMode=="Auto" && (hour<7 || hour>=19)
         map.setNightMode(nightMode)
-        window.statusBarColor=if(nightMode)Color.rgb(20,40,60) else bg
-        window.navigationBarColor=window.statusBarColor
-        window.decorView.systemUiVisibility=if(nightMode)0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        WindowCompat.getInsetsController(window,window.decorView).apply {
+            isAppearanceLightStatusBars=!nightMode
+            isAppearanceLightNavigationBars=!nightMode
+        }
     }
     private var autoStart by mutableStateOf(true)
     private var countdownAllowed by mutableStateOf(false)
@@ -1039,6 +1044,28 @@ class MainActivity : ComponentActivity() {
     private val activeTripStore by lazy { TripStore(this,"active-trip.json") }
     private var lastSnapshotAt=0L
     private var recovering by mutableStateOf(false)
+    private var recoveryFailed by mutableStateOf(false)
+    private val tripRead=TripReadGate()
+    private var readTimeout:Runnable?=null
+
+    private fun cancelRead(){
+        tripRead.cancel()
+        readTimeout?.let{handler.removeCallbacks(it)}
+        readTimeout=null
+        recovering=false
+        recoveryFailed=false
+    }
+    // Leave the persisted itinerary and last complete trace available through Resume.
+    private fun returnFromRecovery(failed:Boolean=false){
+        cancelRead()
+        restoreGuidancePending=false
+        resumeGuidance=false
+        if(currentMode=="Guidance" && !guidance){
+            discardTrip()
+            showMode("Map")
+        }
+        recoveryFailed=failed
+    }
     private var checkpointError=false
 
     private fun checkpoint(){
@@ -1079,15 +1106,30 @@ class MainActivity : ComponentActivity() {
         val started=prefs.getLong("activeStarted",0L)
         val original=prefs.getString("activeOriginal",null)?.let{runCatching{decodePlace(JSONObject(it))}.getOrNull()}
         val store=activeTripStore
+        val ticket=tripRead.begin()
         recovering=true
+        recoveryFailed=false
+        readTimeout=Runnable {
+            if(tripRead.finish(ticket) && !isDestroyed) returnFromRecovery(failed=true)
+        }.also{handler.postDelayed(it,8000L)}
         TripStore.io.execute{
-            val snapshot=runCatching{store.read().singleOrNull()}.getOrNull()
+            val result=runCatching{store.read().singleOrNull()}
             handler.post{
-                recovering=false
-                if(isDestroyed || guidance || prefs.getLong("activeStarted",0L)!=started)return@post
-                if(automatic && currentMode!="Guidance")return@post
-                if(!automatic && currentMode !in listOf("Map","Navigation"))return@post
-                if(snapshot!=null && started>0 && snapshot.started==started){
+                if(isDestroyed || !tripRead.finish(ticket))return@post
+                cancelRead()
+                if(guidance)return@post
+                if(prefs.getLong("activeStarted",0L)!=started ||
+                    (automatic && currentMode!="Guidance") ||
+                    (!automatic && currentMode !in listOf("Map","Navigation"))){
+                    returnFromRecovery()
+                    return@post
+                }
+                val snapshot=result.getOrNull()
+                if(result.isFailure || (snapshot!=null && snapshot.started!=started)){
+                    returnFromRecovery(failed=true)
+                    return@post
+                }
+                if(snapshot!=null && started>0){
                     val plan=runCatching{snapshot.activePlan?.let{JSONObject(it)}}.getOrNull()
                     val places=runCatching{plan?.getJSONArray("places")?.let{a->
                         List(a.length()){i->decodePlace(a.getJSONObject(i))?:error("Missing place")}
@@ -1096,7 +1138,10 @@ class MainActivity : ComponentActivity() {
                     val originalPlace=if(places==null)original else runCatching{
                         plan?.optJSONObject("original")?.let{decodePlace(it)}
                     }.getOrNull()
-                    val destination=places?.first()?:savedTrip?:return@post
+                    val destination=places?.first()?:savedTrip?:run{
+                        returnFromRecovery(failed=true)
+                        return@post
+                    }
                     selected=destination
                     viaStop=if(places!=null)places.getOrNull(1) else savedStop
                     queuedStops=places?.drop(2)?:savedQueuedStops
@@ -1118,7 +1163,7 @@ class MainActivity : ComponentActivity() {
                     resumePreviewOnly()
                     return@post
                 }
-                if(foregroundVisible && restoreGuidancePending){
+                if(screenResumed && restoreGuidancePending){
                     restoreGuidancePending=false
                     startGuidance(restoring=true)
                 }
@@ -1375,8 +1420,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
         exportId=savedInstanceState?.getString("exportId")
-        window.statusBarColor=bg;window.navigationBarColor=bg
-        window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        enableEdgeToEdge()
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         try{HttpResponseCache.install(File(cacheDir,"http"),32L*1024*1024)}catch(_:Exception){}
         map=NavigationMap(this)
@@ -1578,6 +1622,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
+    @OptIn(ExperimentalLayoutApi::class)
     private fun Screen(){
         var lost by remember{mutableStateOf(false)}
         val weak=navAlert==NavAlert.GPS_LOST || navAlert==NavAlert.GPS_WEAK
@@ -1656,7 +1701,11 @@ class MainActivity : ComponentActivity() {
         }
         BackHandler(enabled=historyOpen || arrivalSummary!=null || sourceView!=null || mode!="Map" || selected!=null || quickPanel!=null || quickMenu || routeStepsOpen || markerSelected!=null ){handleBack()}
         Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
-            Column(Modifier.fillMaxSize().systemBarsPadding()){
+            // Keep the last system-defined navigation area even during a transient bar hide.
+            // The union takes the maximum per edge. Child sheets handle the keyboard separately.
+            val safeControls=WindowInsets.systemBars.union(WindowInsets.displayCutout)
+                .union(WindowInsets.navigationBarsIgnoringVisibility)
+            Column(Modifier.fillMaxSize().windowInsetsPadding(safeControls)){
                 Box(Modifier.fillMaxWidth().weight(1f)){
                     AndroidView(factory={map},modifier=Modifier.fillMaxSize(),update={view->view.visibility=if(mode=="Navigation" && !searchMap)View.INVISIBLE else View.VISIBLE})
                     // The vector map is persistent across screens, including route preview and guidance.
@@ -1710,8 +1759,14 @@ class MainActivity : ComponentActivity() {
                         if(historyOpen && arrivalSummary==null) HistoryOverlay()
                         arrivalSummary?.let{ArrivalOverlay(it)}
                     }
-                    if(recovering)AlertDialog(onDismissRequest={},confirmButton={},
-                        title={Text(tr("Restoring trip"))},text={LinearProgressIndicator(Modifier.fillMaxWidth())})
+                    if(recovering)AlertDialog(onDismissRequest={returnFromRecovery()},
+                        title={Text(tr("Restoring trip"))},text={LinearProgressIndicator(Modifier.fillMaxWidth())},
+                        confirmButton={TextButton(onClick={returnFromRecovery()}){Text(tr("Back to map"))}})
+                    if(recoveryFailed)AlertDialog(onDismissRequest={recoveryFailed=false},
+                        title={Text(tr("Could not restore trip"))},
+                        text={Text(tr("Your saved trip has not been cleared."))},
+                        confirmButton={TextButton(onClick={recoveryFailed=false;resumeTrip()}){Text(tr("Retry"))}},
+                        dismissButton={TextButton(onClick={recoveryFailed=false}){Text(tr("Back to map"))}})
                     if(changeBusy && proposedPlace==null)Surface(Modifier.align(Alignment.Center).padding(12.dp),shape=MaterialTheme.shapes.large,shadowElevation=5.dp){
                         Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){
                             CircularProgressIndicator(Modifier.size(22.dp))
@@ -2251,8 +2306,8 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun BoxScope.DrivingOverlay(){
-        LaunchedEffect(hideTools,toolsRevealed,quickPanel){
-            if(hideTools && toolsRevealed && quickPanel==null){delay(12000);toolsRevealed=false}
+        LaunchedEffect(screenResumed,hideTools,toolsRevealed,quickPanel){
+            if(screenResumed && hideTools && toolsRevealed && quickPanel==null){delay(12000);toolsRevealed=false}
         }
         BoxWithConstraints(Modifier.fillMaxSize()){
             val landscape=maxWidth>=520.dp&&maxWidth>maxHeight
@@ -4166,6 +4221,9 @@ class MainActivity : ComponentActivity() {
         guidance=false;guidanceReady=false;guidanceRequested=false;guidanceFollow=false;guidanceJoined=false;map.approach=null;map.renderRoute()
     }
     private fun discardTrip(){
+        cancelRead()
+        restoreGuidancePending=false
+        restorePreviewPending=false
         undoPlan=null;closePanels()
         liveSummary=false;setArrival(null);parkingDestination=null;arrivalDetails=null;suppressMark=false
         resumeGuidance=false
@@ -4212,7 +4270,6 @@ class MainActivity : ComponentActivity() {
     }
     override fun onStart(){
         super.onStart();foregroundVisible=true;map.start()
-        if(!mapResumed){map.resume();mapResumed=true}
     }
     override fun onStop(){
         foregroundVisible=false
@@ -4226,7 +4283,6 @@ class MainActivity : ComponentActivity() {
                 instructionDistance.text="Paused";guidanceLabel.text="Guidance resumes when you return"
             }
         }
-        if(mapResumed){map.pause();mapResumed=false}
         map.stop();super.onStop()
     }
     override fun onLowMemory(){super.onLowMemory();map.lowMemory()}
@@ -4252,8 +4308,22 @@ class MainActivity : ComponentActivity() {
         }
         super.onSaveInstanceState(outState);map.save(outState)
     }
+    private val refreshInsets=Runnable {
+        val decor=window.decorView
+        if (!isDestroyed && decor.isAttachedToWindow) ViewCompat.requestApplyInsets(decor)
+    }
+    private fun refreshWindowBounds(){
+        val decor=window.decorView
+        decor.removeCallbacks(refreshInsets)
+        decor.postOnAnimation(refreshInsets)
+    }
+    override fun onWindowFocusChanged(hasFocus:Boolean){
+        super.onWindowFocusChanged(hasFocus)
+        if(hasFocus)refreshWindowBounds()
+    }
     override fun onConfigurationChanged(newConfig:Configuration){
         super.onConfigurationChanged(newConfig)
+        refreshWindowBounds()
         val oldVoice=voiceCode()
         phoneLanguage=Language.resolve(newConfig.locales)
         if(oldVoice!=voiceCode())selectVoice()
@@ -4263,6 +4333,8 @@ class MainActivity : ComponentActivity() {
         else if(currentMode=="RoutePreview" || currentMode=="Guidance" && !guidanceFollow)fitRoute()
     }
     override fun onPause(){
+        screenResumed=false
+        map.pause()
         cancelCountdown()
         if(guidance)checkpoint()
         super.onPause()
@@ -4270,13 +4342,18 @@ class MainActivity : ComponentActivity() {
     override fun onResume(){
         super.onResume();foregroundVisible=true
         software.trip(currentMode=="Guidance")
-        if(!mapResumed){map.resume();mapResumed=true}
+        screenResumed=true
+        refreshWindowBounds()
+        if(currentMode=="Guidance")toolsRevealed=true
         updateTheme()
+        map.resume()
         if(callStatusEnabled && guidance)calls.refresh()
         checkComponents()
         if(recovering)return
-        if(restoreGuidancePending){restoreGuidancePending=false;startGuidance(restoring=true)}
-        else if(resumeGuidance && currentMode=="Guidance")startGuidance(restoring=true)
+        if((restoreGuidancePending || resumeGuidance) && currentMode=="Guidance" && !guidance){
+            restoreGuidancePending=false
+            startGuidance(restoring=true)
+        }
         else if(restorePreviewPending){restorePreviewPending=false;resumePreview=true;selected?.let{calculateRoute(it)}}
     }
     private fun handleLaunchIntent(intent:Intent?){
@@ -4314,5 +4391,8 @@ class MainActivity : ComponentActivity() {
             else->showMode("Map")
         }
     }
-    override fun onDestroy(){activeNetwork?.let{try{getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it)}catch(_:Exception){}};stopGuidance();updates.close();cues.close();fuelWorker.shutdownNow();facilityWorker.shutdownNow();placeWorker.shutdownNow();shareWorker.shutdownNow();speech?.shutdown();speech=null;closeSource();finishLocation();worker.shutdownNow();searchWorker.shutdownNow();routeWorker.shutdownNow();signalWorker.shutdownNow();map.close();handler.removeCallbacksAndMessages(null);try{HttpResponseCache.getInstalled()?.flush()}catch(_:Exception){};super.onDestroy()}
+    override fun onDestroy(){
+        window.decorView.removeCallbacks(refreshInsets)
+        cancelRead()
+        activeNetwork?.let{try{getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it)}catch(_:Exception){}};stopGuidance();updates.close();cues.close();fuelWorker.shutdownNow();facilityWorker.shutdownNow();placeWorker.shutdownNow();shareWorker.shutdownNow();speech?.shutdown();speech=null;closeSource();finishLocation();worker.shutdownNow();searchWorker.shutdownNow();routeWorker.shutdownNow();signalWorker.shutdownNow();map.close();handler.removeCallbacksAndMessages(null);try{HttpResponseCache.getInstalled()?.flush()}catch(_:Exception){};super.onDestroy()}
 }
