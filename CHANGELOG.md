@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.2-alpha.2 · Build 34 — 2026-12-29
+
+### Smart commute
+- Open the map at home or work, or leave it open as the commute window begins. The optional departure radius is now 1.5 km.
+- See the route with approximate location. At ±100 m, a five-second countdown opens the waiting screen. Precise GPS is still required for turn instructions and rerouting.
+- Check commute status in Settings, defer an offer or skip a day. An unrelated trip or a failed route request no longer consumes the commute.
+- Review typical departure times from local trip history. Your schedule changes only when you edit it.
+
+### App updates
+- Open Settings → About → App updates. The About row keeps the installed version and shows available updates.
+- Retry temporary connection failures and distinguish rate limits from a successful check. Download cleanup no longer changes a successful result.
+
 ## 0.9.2-alpha.1 · Build 33 — 2026-12-29
 
 ### Turn guidance

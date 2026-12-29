@@ -1,5 +1,7 @@
 package com.laluan.my
 
+import androidx.core.content.edit
+
 import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
@@ -50,12 +52,12 @@ internal class ComponentUpdates(private val prefs: SharedPreferences) {
     private var pending = prefs.getString("componentPending", null)
     private var busy = false
     private fun read(key: String): Config? = try { prefs.getString(key, null)?.let(::parse) } catch (_: Exception) { null }
-    fun changeAutomatic(value: Boolean) { automatic = value; prefs.edit().putBoolean("componentAuto", value).apply(); if (!value) { generation++; busy = false; pending = null; prefs.edit().remove("componentPending").apply(); status = "Automatic updates off" } }
+    fun changeAutomatic(value: Boolean) { automatic = value; prefs.edit { putBoolean("componentAuto", value) }; if (!value) { generation++; busy = false; pending = null; prefs.edit { remove("componentPending") }; status = "Automatic updates off" } }
     fun setSource(value: String): Boolean {
         val url = value.trim()
         if (url.isNotEmpty() && !safeUrl(url)) return false
         generation++; busy = false; pending = null
-        manifestUrl = url; prefs.edit().putString("componentManifest", url).remove("componentPending").apply()
+        manifestUrl = url; prefs.edit { putString("componentManifest", url).remove("componentPending") }
         status = if (url.isBlank()) "Update source not configured" else "Ready"
         return true
     }
@@ -64,7 +66,7 @@ internal class ComponentUpdates(private val prefs: SharedPreferences) {
         connection.connectTimeout = 8000
         connection.readTimeout = 10000
         connection.instanceFollowRedirects = false
-        connection.setRequestProperty("User-Agent", "LaluanMY/0.9.0-alpha.5")
+        connection.setRequestProperty("User-Agent", "LaluanMY/0.9.2-alpha.2")
         return try {
             require(connection.responseCode == 200)
             val raw = connection.inputStream.use { input ->
@@ -97,7 +99,7 @@ internal class ComponentUpdates(private val prefs: SharedPreferences) {
         if (manifestUrl.isBlank()) { status = "Update source not configured"; return }
         val now = System.currentTimeMillis()
         if (!manual && now - prefs.getLong("componentChecked", 0) < 6 * 60 * 60 * 1000L) return
-        prefs.edit().putLong("componentChecked", now).apply()
+        prefs.edit { putLong("componentChecked", now) }
         busy = true; status = "Checking…"
         val source = manifestUrl; val ticket = ++generation
         worker.execute {
@@ -113,7 +115,7 @@ internal class ComponentUpdates(private val prefs: SharedPreferences) {
                     if (closed || ticket != generation) return@post
                     busy = false
                     if (next.version > config.version) {
-                        pending = payload; prefs.edit().putString("componentPending", payload).apply(); status = "Update ready"
+                        pending = payload; prefs.edit { putString("componentPending", payload) }; status = "Update ready"
                     } else status = "Up to date"
                 }
             } catch (_: Exception) {
@@ -123,18 +125,18 @@ internal class ComponentUpdates(private val prefs: SharedPreferences) {
     }
     fun applyWhenIdle(): Boolean {
         val value = pending ?: return false
-        val next = try { parse(value) } catch (_: Exception) { pending = null; prefs.edit().remove("componentPending").apply(); return false }
-        if (next.version <= config.version) { pending = null; prefs.edit().remove("componentPending").apply(); return false }
+        val next = try { parse(value) } catch (_: Exception) { pending = null; prefs.edit { remove("componentPending") }; return false }
+        if (next.version <= config.version) { pending = null; prefs.edit { remove("componentPending") }; return false }
         lastUpdated = System.currentTimeMillis()
-        prefs.edit().putString("componentPrevious", prefs.getString("componentActive", null)).putString("componentActive", value).remove("componentPending").putLong("componentUpdated", lastUpdated).apply()
+        prefs.edit { putString("componentPrevious", prefs.getString("componentActive", null)).putString("componentActive", value).remove("componentPending").putLong("componentUpdated", lastUpdated) }
         pending = null; config = next; version = next.version; status = "Updated"; return true
     }
     fun restore(): Boolean {
         generation++; busy = false
         val old = read("componentPrevious") ?: defaults
         val raw = prefs.getString("componentPrevious", null)
-        prefs.edit().putString("componentActive", raw).remove("componentPrevious").remove("componentPending").apply()
-        pending = null; config = old; version = old.version; automatic = false; prefs.edit().putBoolean("componentAuto", false).apply(); status = "Previous configuration restored · automatic updates off"; return true
+        prefs.edit { putString("componentActive", raw).remove("componentPrevious").remove("componentPending") }
+        pending = null; config = old; version = old.version; automatic = false; prefs.edit { putBoolean("componentAuto", false) }; status = "Previous configuration restored · automatic updates off"; return true
     }
     fun close() { closed = true; worker.shutdownNow() }
 }

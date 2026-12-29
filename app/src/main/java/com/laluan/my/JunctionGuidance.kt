@@ -21,27 +21,12 @@ internal data class RouteJunction(
     }
 }
 
-internal data class JunctionCountdown(
-    val targetKm: Double,
-    val approach: List<Double>?,
-    val fixedExit: Int = 0,
-    val exitKm: Double? = null,
-    val passingExits: List<Double>? = null
+internal data class JunctionContext(
+    val targetKm:Double,
+    val approach:List<Double>,
+    val exitKm:Double?=null
 ) {
-    fun inside(progressKm: Double): Boolean = exitKm?.let { progressKm >= targetKm && progressKm < it + .012 } == true
-
-    fun remaining(progressKm: Double, accuracyMetres: Float): Int? {
-        if (!accuracyMetres.isFinite() || accuracyMetres > 20 || accuracyMetres < 0) return null
-        val margin = (accuracyMetres / 1000.0).coerceIn(.008, .020)
-        if (fixedExit > 0) {
-            if (exitKm != null && progressKm >= exitKm + .012) return null
-            return if (inside(progressKm)) passingExits?.let { exits -> 1 + exits.count { it + margin >= progressKm } }
-            else if(progressKm <= targetKm) approach?.let { fixedExit + it.count { position -> position + margin >= progressKm } }
-            else null
-        }
-        if (progressKm > targetKm + .012) return null
-        return approach?.let { 1 + it.count { position -> position + margin >= progressKm } }
-    }
+    fun inside(progressKm:Double)=exitKm!=null && progressKm>=targetKm && progressKm<exitKm+.012
 }
 
 internal fun sideEntrancePositions(junctions: List<RouteJunction>, startKm: Double, endKm: Double, left: Boolean): List<Double> {

@@ -18,7 +18,8 @@ internal data class TripSummary(
     val ended: Long, val arrived: Boolean, val segments: List<List<GeoPoint>>,
     val stops: List<GeoPoint>, val id: String = UUID.randomUUID().toString(),
     val started: Long? = null, val savedKey: String? = null,
-    val arrival: ArrivalMark? = null, val finish: GeoPoint? = null
+    val arrival: ArrivalMark? = null, val finish: GeoPoint? = null, val target: GeoPoint? = null,
+    val activePlan:String? = null
 ) {
     val title get() = if (arrived) "Trip complete" else "Ended early"
     val duration get() = if (seconds < 60) "$seconds sec" else "${seconds / 60} min"
@@ -43,10 +44,23 @@ internal class TripTrace {
     private var lastAt = 0L
     private var split = true
 
+    fun restore(snapshot: TripSummary) {
+        segments.clear()
+        snapshot.segments.forEach { segments.add(it.toMutableList()) }
+        stops.clear()
+        stops.addAll(snapshot.stops)
+        started = snapshot.started
+        savedKey = snapshot.savedKey
+        distanceKm = snapshot.distanceKm
+        arrival = snapshot.arrival
+        lastAt = 0L
+        gap()
+    }
+
     fun gap() { split = true }
 
     fun add(point: GeoPoint, at: Long, accuracy: Float, speed: Float?) {
-        if (at <= lastAt) return
+        if (at <= lastAt || !point.valid || accuracy !in 0f..40f) return
         val last = segments.lastOrNull()?.lastOrNull()
         val km = last?.let { RouteProgress.distance(it, point) } ?: 0.0
         val elapsed = at - lastAt
@@ -62,17 +76,21 @@ internal class TripTrace {
 
     fun summary(name: String, seconds: Long, arrived: Boolean, finish:GeoPoint?=null): TripSummary? {
         if (!arrived && arrival==null && distanceKm == 0.0) return null
+        return snapshot(name, seconds, arrived, finish)
+    }
+
+    fun snapshot(name: String, seconds: Long, arrived: Boolean = false, finish: GeoPoint? = null): TripSummary {
         return TripSummary(arrival?.name?:name, seconds, distanceKm, System.currentTimeMillis(), arrived || arrival!=null,
             segments.map { it.toList() }, stops.toList(), started=started, savedKey=savedKey, arrival=arrival, finish=finish)
     }
 }
 
-internal class TripStore(context: Context) {
+internal class TripStore(context: Context, filename: String = "trip-history.json") {
     companion object {
         // Serialize read-modify-write operations across activity recreation.
         val io = java.util.concurrent.Executors.newSingleThreadExecutor()
     }
-    private val file = AtomicFile(File(context.noBackupFilesDir, "trip-history.json"))
+    private val file = AtomicFile(File(context.noBackupFilesDir, filename))
     private fun encode(points: List<GeoPoint>) = JSONArray().apply {
         points.forEach { put(JSONArray().put(it.lat).put(it.lon)) }
     }
@@ -81,7 +99,9 @@ internal class TripStore(context: Context) {
         GeoPoint(pair.getDouble(0), pair.getDouble(1))
     }
 
-    fun read(): List<TripSummary> {
+    fun clear() = file.delete()
+
+    @Synchronized fun read(): List<TripSummary> {
         if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return emptyList()
         val records = JSONArray(file.readFully().decodeToString())
         return List(records.length()) { i ->
@@ -94,17 +114,21 @@ internal class TripStore(context: Context) {
                 item.optLong("started").takeIf { it > 0 }, item.optString("savedKey").takeIf { it.isNotBlank() },
                 item.optJSONObject("arrival")?.let { mark -> ArrivalMark(mark.getString("name"),
                     GeoPoint(mark.getDouble("lat"),mark.getDouble("lon")),mark.getLong("time"),mark.getDouble("km")) },
-                item.optJSONArray("finish")?.let{GeoPoint(it.getDouble(0),it.getDouble(1))})
+                item.optJSONArray("finish")?.let{GeoPoint(it.getDouble(0),it.getDouble(1))},
+                item.optJSONArray("target")?.let{GeoPoint(it.getDouble(0),it.getDouble(1))}?.takeIf { it.valid },
+                item.optString("activePlan").takeIf { it.isNotEmpty() })
         }
     }
 
-    fun write(records: List<TripSummary>) {
+    @Synchronized fun write(records: List<TripSummary>) {
         val items = JSONArray()
         for (trip in records) {
             val lines = JSONArray()
             trip.segments.forEach { lines.put(encode(it)) }
             items.put(JSONObject().put("id", trip.id).put("name", trip.destination)
                 .put("seconds", trip.seconds).put("km", trip.distanceKm).put("ended", trip.ended)
+                .put("activePlan",trip.activePlan)
+                .put("target",trip.target?.let{JSONArray().put(it.lat).put(it.lon)})
                 .put("finish",trip.finish?.let{JSONArray().put(it.lat).put(it.lon)})
                 .put("arrival",trip.arrival?.let{JSONObject().put("name",it.name).put("time",it.time)
                     .put("km",it.km).put("lat",it.point.lat).put("lon",it.point.lon)})

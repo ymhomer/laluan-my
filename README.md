@@ -2,32 +2,43 @@
 
 A personal, non-profit, open-source Android navigation companion for Malaysia. Created and maintained by Alan Tan with AI assistance from ChatGPT and OpenAI Codex.
 
-**0.9.2 Alpha 1 · Build 33** · 29 December 2026 · Android 8.0 or later
+**0.9.2 Alpha 2 · Build 34** · 29 December 2026 · Android 8.0 or later
 
-[**Download the signed APK**](https://github.com/ymhomer/laluan-my/releases/download/v0.9.2-alpha.1/LaluanMY-v0.9.2-alpha.1-build33.apk) · [Release notes and SHA-256](https://github.com/ymhomer/laluan-my/releases/tag/v0.9.2-alpha.1) · [All releases](https://github.com/ymhomer/laluan-my/releases) · [Report an issue](#report-a-problem)
+[Download a published APK](https://github.com/ymhomer/laluan-my/releases) · [Changelog](CHANGELOG.md) · [Device tests](DEVICE-TESTS.md) · [Report a problem](#report-a-problem)
 
-This is an early test release. Device and road testing for Build 33 are still pending. Check the route before departure and follow road signs. ETAs exclude live traffic. Mapped signals do not show live light phases.
+Look for `LaluanMY-v0.9.2-alpha.2-build34.apk` under the matching release. Source builds can precede publication. This alpha still needs device and road testing. Review your route before departure and follow road signs. ETAs exclude live traffic. Mapped signals do not show live light phases.
 
-[Changelog](CHANGELOG.md) · [Device test plan](DEVICE-TESTS.md) · [Build 33 source](https://github.com/ymhomer/laluan-my/tree/v0.9.2-alpha.1)
+## What's new in Build 34
 
-> The guide and test plan cover the published Build 33 APK. The source on `main` still builds version 0.9.0 Alpha 6 (Build 28). To reproduce Build 33, use the [tagged project metadata](https://github.com/ymhomer/laluan-my/blob/v0.9.2-alpha.1/PROJECT.json) and [build instructions below](#build-from-source).
+### Smart commute
 
-## What's new in Build 33
+Save **Home** and **Work**, allow precise location and enable **Settings → Smart commute → Auto-start commute**. The default weekday windows are 07:00–09:00 toward Work and 16:00–18:00 toward Home. The visible map checks again when a window opens. A pending trip, manual destination or shared location takes priority.
 
-- **Clearer turns.** The next direction sits beside the arrow and distance. Road names and lane guidance appear below. Ordinary turns no longer show an estimated entrance number. Roundabout exits and signed exit numbers remain.
-- **Smart guidance.** The map can zoom in on closely spaced entrances. Voice prompts adapt to speed and can repeat once when you start moving again near a turn. Enable local learning to highlight junctions where you often leave the route.
-- **Smart commute.** Save Home and Work, then enable **Settings → Smart commute**. Open the idle map on weekdays between 07:00 and 09:00 for Work or 16:00 and 18:00 for Home. With a fresh, precise location and a route ready, you have five seconds to cancel before navigation starts. You can change the schedule or skip a day.
-- **Last parking.** Enable **Settings → Last parking** to remember where you stopped after arrival. Tap **Find my car** to check the purple P, adjust the pin or add a level and bay number. Check the pin in covered car parks where GPS may be inaccurate.
+For example, open the app at 17:06 near Work with a location estimate of ±100 m. When the route is ready, you have five seconds to cancel. The screen stays awake while waiting for precise GPS. Once the phone gets a reliable fix, the app calculates directions from the improved position. No second tap is required.
 
-Smart commute and Last parking are off by default. [Read the detailed guide](https://github.com/ymhomer/laluan-my/blob/v0.9.2-alpha.1/README.md#smart-driving-in-build-33) for departure conditions, reminders and parking detection.
+| Reported accuracy | What to expect |
+| --- | --- |
+| Up to 50 m | Five-second countdown to navigation. Directions require a fresh fix within 40 m. |
+| Over 50 through 150 m | Five-second countdown to the navigation screen, then wait for precise GPS. |
+| Over 150 through 500 m | Preview the route. The countdown can start when accuracy improves. |
+| Over 500 through 1,000 m | Tap the suggested commute to review it. |
+| Over 1,000 m or stale | Wait for a new fix. The foreground map can retry beyond 25 seconds. |
 
-## Install or update
+- **Only near Home or Work** uses a 1.5 km departure radius. If the reported position is just outside but its uncertainty overlaps the radius, confirm manually. No automatic trip begins within 300 m of the destination.
+- **Later · 10 min** defers the offer when enough time remains. **Cancel** dismisses the current slot. **Skip today** pauses both directions. **Retry commute** in Smart commute settings reopens a dismissed or deferred slot.
+- The status card shows the current or next time window, readiness and available GPS details. With usual routes enabled, the app can show a typical departure time after three matching completed trips. It uses the median of up to 12 qualifying departures. It never changes your schedule automatically.
+- **System reminders** are optional. Android may delay them. Open the app to navigate. Touching the idle map pauses automatic departure for that visit. A failed route request or unrelated trip leaves the commute available.
 
-Install the signed APK above over your existing installation to keep your saved places and trips. For Build 30 or earlier, use the download link to upgrade manually.
+### Install or update
 
-From Build 31, open **Settings → App updates** or **Settings → About → App updates**. Automatic checks are enabled by default and run on the foreground map up to once every six hours after a successful check. Alpha builds can receive newer Alpha releases. Wi-Fi auto-download is optional and off by default. Installation always needs your confirmation.
+Install the signed APK over the existing installation to keep saved places and history. Build 30 and earlier need a manual download. From Build 34 open **Settings → About → App updates**. The About row shows the installed version and flags available updates. **Components & updates** manages service configuration separately.
 
-If you see **Update check failed**, compare the version and build shown in **About** with the [published releases](https://github.com/ymhomer/laluan-my/releases). If they match the newest compatible release, you already have that build.
+Automatic checks use the public GitHub release catalogue on the foreground map, normally six hours after a successful check. Temporary connection errors get one retry. If the catalogue is unreachable, the last successful check stays visible. A rate-limit notice means you should try again later. Compare the installed version with [published releases](https://github.com/ymhomer/laluan-my/releases) if needed.
+
+- An Alpha installation accepts newer Alpha builds. A compatible stable release takes priority, followed by RC, Beta and Alpha. After upgrading, the app excludes lower channels. No channel selector is required.
+- The Settings badge can be deferred for 24 hours or hidden for the suggested build. Manual checks still show skipped builds. Wi-Fi auto-download is optional and off by default. Transfers can pause and resume. Starting guidance interrupts downloads.
+- Installation requires an explicit tap. Android may ask to allow installs from this app. Return and tap Install again. The APK must match the release digest, package, version and installed signing certificate and support the device. Keep the old app installed if validation fails.
+- Existing data-only service configuration is independent. This updater handles APKs only.
 
 ## Report a problem
 
@@ -54,6 +65,16 @@ A short description in your own words is enough. If possible, include your Andro
 - Portrait, landscape and split-screen layouts with movable guidance and ETA cards in landscape.
 - English, Bahasa Melayu, Simplified Chinese, Traditional Chinese and Tamil. The app follows the phone language when supported. You can select a separate installed offline voice. Some screens and provider messages use English.
 
+### Guidance and parking
+
+**Settings → Smart guidance** controls zoom, tilt, the highlighted turn, speed-based voice timing, reminders after a stop and complex junction warnings. The app uses available junction data and the spacing of upcoming turns. An amber warning can appear even if you know the road. Pan to take over the camera and recenter to resume. A missing entrance on the map can affect the result.
+
+**Settings → Last parking** is off by default. Following a drive and final arrival, a minute of stable GPS at rest can save a purple P. Ending guidance while stopped can save a recent stop sooner. Resuming driving clears the previous pin. Tap **Find my car** on the home map or in a commute preview to check the location, adjust the pin, add a parking note or remove it. GPS cannot determine a garage level, and a long stop can be mistaken for parking. Check the pin before relying on it.
+
+## Returning to the map
+
+After switching apps, the map resumes and guidance controls reappear. The controls reserve space for Android's navigation bar on the bottom or side. If you see **Restoring trip**, you can choose **Back to map** without deleting the saved trip. Choose **Retry** after an eight-second timeout, or use **Where to?** to resume later. If the map style is still loading after 15 seconds in the foreground, tap **Map unavailable · retry** to try again.
+
 ## Privacy
 
 Home, Work, favorites, recent destinations, settings and trip checkpoints are stored on the device. Relevant location coordinates, route requests and search text are sent to configured service providers as needed. Optional data-only service configuration checks can be disabled. Navigation needs location permission and uses an active-trip foreground service. The app observes ordinary audio mode for optional call indications. It does not collect caller identity or phone state. The project does not operate an analytics service.
@@ -66,17 +87,23 @@ GPX export writes the recorded coordinates, destination name, stops and availabl
 
 ## Build from source
 
-For Build 33, check out [`v0.9.2-alpha.1`](https://github.com/ymhomer/laluan-my/tree/v0.9.2-alpha.1). Use JDK 17, Android SDK Platform 36 and Build Tools 35.0.0. The wrapper pins Gradle 8.13.
+Use JDK 17, Android SDK Platform 36 and Build Tools 35.0.0. The wrapper pins Gradle 8.13. For a published APK, check out its exact tag before building.
 
 ```sh
-git clone --branch v0.9.2-alpha.1 --single-branch https://github.com/ymhomer/laluan-my.git
-cd laluan-my
 ./gradlew :app:assembleDebug
+./gradlew :app:assembleRelease :app:lintRelease
+python3 tests/check_guidance.py
 ```
 
-On Windows, use `gradlew.bat` in place of `./gradlew`. The debug APK appears at `app/build/outputs/apk/debug/app-debug.apk` and uses your local debug signing key. Use the signed release APK for in-place updates.
+On Windows, replace `./gradlew` with `gradlew.bat`. The debug APK appears at `app/build/outputs/apk/debug/app-debug.apk`. It uses a local debug key. Use the signed release APK for in-place updates.
 
-Run `./gradlew :app:assembleRelease :app:lintRelease` and `python3 tests/check_guidance.py` from the tagged checkout. See the [device test plan](DEVICE-TESTS.md) and [release instructions](https://github.com/ymhomer/laluan-my/blob/v0.9.2-alpha.1/README.md#publishing-an-update). Contributions are welcome.
+### Publishing an update
+
+1. Increment the Android version code and align the project metadata, Gradle, user agents, homepage, change history and device tests. Keep the signing key outside Git.
+2. Run the build and tests above. Verify the candidate with `python3 tests/release_metadata.py path/to/LaluanMY-v0.9.2-alpha.2-build34.apk`. Use the correct filename for each build.
+3. Integrate reviewed source, documentation, tests and workflows into `main`. Recheck the resulting tree and tag the verified commit. Preserve all previous tags and releases.
+4. Use the matching GitHub tag, such as `v0.9.2-alpha.2`. Mark Alpha, Beta and RC builds as pre-releases. Attach one signed APK with the exact name, such as `LaluanMY-v0.9.2-alpha.2-build34.apk`. GitHub release metadata must include its SHA-256 digest.
+5. Compare the two remote Git trees at publication. Verify the public download against the tagged metadata and the previous signer. The read-only **Audit published APK** workflow supports the `LALUAN_SIGNER_SHA256` certificate fingerprint variable. Confirm the previous version detects the update and the new version does not offer itself again. Report any outstanding differences.
 
 ## Technology and services
 

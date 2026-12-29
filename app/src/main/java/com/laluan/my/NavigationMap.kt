@@ -1,6 +1,8 @@
 package com.laluan.my
 
 import android.content.Context
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.createBitmap
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -36,33 +38,59 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
     private val view: MapView
     private var renderer: MapLibreMap? = null
     private var loadedStyle: Style? = null
-    private var closed = false
-    private var paused=false
+    private val lifecycle:MapLifecycle
+    private val closed get()=lifecycle.closed
+    private val paused get()=!lifecycle.resumed
+    private var stylePending=false
+    private var overlaysPending=false
+    private val styleTimeout=Runnable {
+        if(!paused && loadedStyle==null && status=="Loading map")status="Map unavailable · retry"
+    }
     private var desiredCamera = CameraPosition.Builder().target(LatLng(3.035,101.445)).zoom(12.0).build()
     private var pendingFit: List<GeoPoint>? = null
     private var followPerspective = false
     private var drivingTop=0
     private var drivingBottom=0
     private var drivingLeft=0
-    private var drivingLevel=16
+    private var drivingLevel=16.0
+    private var drivingTilt=43.0
+    fun fitLimit(latitude:Double,metres:Double):Double {
+        val density=resources.displayMetrics.density
+        val availableHeight=(height-drivingTop-drivingBottom).coerceAtLeast(0)/density
+        val availableWidth=(width-drivingLeft).coerceAtLeast(0)/density
+        val usable=kotlin.math.min(availableHeight*.58,availableWidth*.43)-22
+        if(usable<20)return 15.0
+        // MapLibre world width is 512 logical pixels at zoom zero.
+        return kotlin.math.log2(78271.5*kotlin.math.cos(Math.toRadians(latitude))*usable/(metres+18)).coerceIn(11.0,19.0)
+    }
     fun setDrivingInsets(top:Int?=null,bottom:Int?=null,left:Int?=null){
         val old=Triple(drivingTop,drivingBottom,drivingLeft)
         drivingTop=top?:drivingTop;drivingBottom=bottom?:drivingBottom;drivingLeft=left?:drivingLeft
         if(old!=Triple(drivingTop,drivingBottom,drivingLeft) && driving && followPerspective)applyDrivingCamera(false)
+    }
+    private var sheetWidth=0f
+    private var sheetHeight=0f
+    private var sheetRight=false
+    fun setSheetInsets(widthFraction:Float,heightFraction:Float,right:Boolean){
+        if(sheetWidth==widthFraction && sheetHeight==heightFraction && right==sheetRight)return
+        sheetWidth=widthFraction
+        sheetHeight=heightFraction
+        sheetRight=right
+        if(driving && followPerspective && !closed)applyDrivingCamera(false)
     }
     private fun applyDrivingCamera(animate:Boolean){
         val point=desiredCamera.target?:return
         val h=height.coerceAtLeast(1).toDouble()
         val w=width.coerceAtLeast(1).toDouble()
         val landscape=w>h*1.2
-        val top=drivingTop.toDouble().coerceIn(0.0,h*.30)
-        val bottom=drivingBottom.toDouble().coerceIn(0.0,h*.30)
-        val left=drivingLeft.toDouble().coerceIn(0.0,w*.45)
+        val top=if(sheetWidth>0 || sheetHeight>.65f)0.0 else drivingTop.toDouble().coerceIn(0.0,h*.30)
+        val bottom=if(sheetHeight>0)h*sheetHeight else drivingBottom.toDouble().coerceIn(0.0,h*.30)
+        val left=if(sheetWidth>0)if(sheetRight)0.0 else w*sheetWidth else drivingLeft.toDouble().coerceIn(0.0,w*.45)
         val extra=(h-top-bottom)*(if(landscape).32 else .30)
-        val right=if(landscape)(resources.displayMetrics.density*55).toDouble().coerceAtMost(w*.13)else 0.0
+        val right=if(sheetWidth>0)if(sheetRight)w*sheetWidth else 0.0 else if(landscape)(resources.displayMetrics.density*55).toDouble().coerceAtMost(w*.13)else 0.0
         val compact=height/resources.displayMetrics.density<330f
-        val level=(drivingLevel-.35-(if(compact).45 else 0.0)-(if(landscape).15 else 0.0)).coerceIn(5.0,19.0)
-        applyCamera(CameraPosition.Builder().target(point).zoom(level).bearing(desiredCamera.bearing).tilt(if(compact)34.0 else 43.0).padding(left,top+extra,right,bottom).build(),animate)
+        val level=(drivingLevel-(if(compact).45 else 0.0)-(if(landscape).15 else 0.0)).coerceIn(5.0,19.0)
+        applyCamera(CameraPosition.Builder().target(point).zoom(level).bearing(desiredCamera.bearing).tilt(if(compact)minOf(34.0,drivingTilt) else drivingTilt).padding(left,top+extra,right,bottom).build(),animate)
     }
     private var lastRenderedRoute: List<GeoPoint>? = null
     private var lastRenderedFuture: List<GeoPoint>? = null
@@ -104,22 +132,25 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
         personalMarkers=markers;renderPersonal()
     }
     private fun renderPersonal(){
+        if(paused)return
         val style=loadedStyle?:return
         val points=JSONArray()
-        if(zoom>=11 && !driving && summary==null && sharedStart==null)personalMarkers.forEach{marker->
+        if(!driving && summary==null && sharedStart==null)personalMarkers.forEach{marker->
+            if(zoom<11 && marker.kind!="park")return@forEach
             points.put(JSONObject(point(marker.point)).put("properties",JSONObject().put("id",marker.id).put("kind",marker.kind)))
         }
         style.getSourceAs<GeoJsonSource>("personal")?.setGeoJson(JSONObject().put("type","FeatureCollection").put("features",points).toString())
     }
     private fun personalIcon(kind:String):Bitmap{
-        val bitmap=Bitmap.createBitmap(64,64,Bitmap.Config.ARGB_8888)
+        val bitmap=createBitmap(64,64,Bitmap.Config.ARGB_8888)
         val canvas=Canvas(bitmap)
         val paint=Paint(Paint.ANTI_ALIAS_FLAG)
         paint.color=Color.WHITE;canvas.drawCircle(32f,32f,30f,paint)
-        paint.color=when(kind){"home"->Color.rgb(21,101,192);"work"->Color.rgb(29,118,110);"favorite"->Color.rgb(184,126,22);else->Color.rgb(104,119,132)}
+        paint.color=when(kind){"park"->Color.rgb(89,63,171);"home"->Color.rgb(21,101,192);"work"->Color.rgb(29,118,110);"favorite"->Color.rgb(184,126,22);else->Color.rgb(104,119,132)}
         canvas.drawCircle(32f,32f,26f,paint)
         paint.color=Color.WHITE;paint.strokeWidth=4f;paint.strokeCap=Paint.Cap.ROUND
         when(kind){
+            "park"->{paint.textSize=41f;paint.isFakeBoldText=true;paint.textAlign=Paint.Align.CENTER;canvas.drawText("P",32f,46f,paint)}
             "home"->{val roof=Path().apply{moveTo(14f,31f);lineTo(32f,15f);lineTo(50f,31f);close()};canvas.drawPath(roof,paint);canvas.drawRect(20f,30f,44f,46f,paint);paint.color=Color.rgb(21,101,192);canvas.drawRect(29f,36f,35f,46f,paint)}
             "work"->{canvas.drawRoundRect(14f,25f,50f,46f,4f,4f,paint);paint.style=Paint.Style.STROKE;canvas.drawRoundRect(25f,18f,39f,30f,3f,3f,paint)}
             "favorite"->{val star=Path();for(i in 0..9){val a=Math.PI*i/5-Math.PI/2;val r=if(i%2==0)18f else 8f;val x=(32+r*kotlin.math.cos(a)).toFloat();val y=(32+r*kotlin.math.sin(a)).toFloat();if(i==0)star.moveTo(x,y)else star.lineTo(x,y)};star.close();canvas.drawPath(star,paint)}
@@ -134,6 +165,27 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
         renderRoute()
     }
     private var summary: TripSummary? = null
+    var onEmptyClick:(()->Unit)?=null
+    var onAlternativeClick:((Int)->Unit)?=null
+    private var alternatives=emptyMap<Int,List<GeoPoint>>()
+    fun setAlternatives(paths:Map<Int,List<GeoPoint>>){
+        if(alternatives==paths)return
+        alternatives=paths
+        renderAlternatives()
+    }
+    private fun renderAlternatives(){
+        if(paused){overlaysPending=true;return}
+        val source=loadedStyle?.getSourceAs<GeoJsonSource>("alternatives")?:return
+        val features=JSONArray()
+        alternatives.forEach{(index,path)->
+            val coordinates=JSONArray()
+            path.forEach{coordinates.put(coord(it))}
+            features.put(JSONObject().put("type","Feature")
+                .put("properties",JSONObject().put("option",index.toString()))
+                .put("geometry",JSONObject().put("type","LineString").put("coordinates",coordinates)))
+        }
+        source.setGeoJson(JSONObject().put("type","FeatureCollection").put("features",features).toString())
+    }
     var onResultClick:((Int)->Unit)?=null
     private var resultPoints=emptyList<GeoPoint>()
     private var highlighted=-1
@@ -146,6 +198,7 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
     }
 
     private fun renderResults(){
+        if(paused){overlaysPending=true;return}
         val style=loadedStyle?:return
         val features=JSONArray()
         resultPoints.forEachIndexed{index,location->
@@ -196,7 +249,15 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
         }
     }
 
+    private var plannedStops=emptyList<GeoPoint>()
+    fun setPlannedStops(points:List<GeoPoint>){
+        if(points==plannedStops)return
+        plannedStops=points
+        renderHistory()
+    }
+
     private fun renderHistory() {
+        if(paused){overlaysPending=true;return}
         val style = loadedStyle ?: return
         val trip = summary
         val mark=if(trip!=null)trip.arrival else liveMark
@@ -208,7 +269,7 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
         style.getSourceAs<GeoJsonSource>("history")?.setGeoJson(
             if (paths.length() == 0) emptyFeatures() else feature("MultiLineString",paths))
         val stops = JSONArray()
-        trip?.stops?.forEachIndexed { index, location ->
+        (trip?.stops ?: plannedStops).forEachIndexed { index, location ->
             stops.put(JSONObject(point(location)).put("properties",JSONObject().put("sequence",(index+1).toString())))
         }
         style.getSourceAs<GeoJsonSource>("history-stops")?.setGeoJson(
@@ -230,15 +291,16 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
         try{org.maplibre.android.offline.OfflineManager.getInstance(context).setMaximumAmbientCacheSize(96L*1024*1024,null)}catch(_:Exception){}
 
         view=MapView(context)
+        lifecycle=MapLifecycle(view::onStart,::resumeView,view::onPause,view::onStop,view::onDestroy)
         addView(view,LayoutParams(-1,-1))
         view.onCreate(null)
-        view.addOnDidFailLoadingMapListener { if(!closed)status="Map unavailable · retry" }
+        view.addOnDidFailLoadingMapListener { if(!closed && loadedStyle==null)status="Map unavailable · retry" }
         view.getMapAsync { map ->
             if(closed)return@getMapAsync
             renderer=map
             map.uiSettings.isCompassEnabled=false
             map.uiSettings.isLogoEnabled=false
-            map.uiSettings.isAttributionEnabled=true
+            map.uiSettings.isAttributionEnabled=false // Shared Compose credit and map information sheet.
             map.addOnMapClickListener { coordinate ->
                 if(loadedStyle==null)return@addOnMapClickListener false
                 val screen=map.projection.toScreenLocation(coordinate)
@@ -253,9 +315,18 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
                     onResultClick?.invoke(result)
                     return@addOnMapClickListener true
                 }
-                val hits=map.queryRenderedFeatures(map.projection.toScreenLocation(coordinate),"personal-home","personal-work","personal-favorite","personal-recent")
+                if(alternatives.isNotEmpty() && map.queryRenderedFeatures(screen,"future-line").isEmpty()){
+                    val hits=map.queryRenderedFeatures(bounds,"alternative-line")
+                        .mapNotNull{it.getStringProperty("option")?.toIntOrNull()}.distinct()
+                    val index=hits.singleOrNull()
+                    if(index!=null && index in alternatives){
+                        onAlternativeClick?.invoke(index)
+                        return@addOnMapClickListener true
+                    }
+                }
+                val hits=map.queryRenderedFeatures(map.projection.toScreenLocation(coordinate),"personal-park","personal-home","personal-work","personal-favorite","personal-recent")
                 val id=hits.firstOrNull()?.getStringProperty("id")
-                if(id!=null){onPersonalMarker?.invoke(id);true}else false
+                if(id!=null){onPersonalMarker?.invoke(id);true}else{onEmptyClick?.invoke();false}
             }
             map.addOnMapLongClickListener { point ->
                 onPointSelected?.invoke(GeoPoint(point.latitude,point.longitude))
@@ -265,22 +336,41 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
                 if(reason==MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE){followPerspective=false;onInteraction?.invoke();renderRoute()}
             }
             map.addOnCameraIdleListener {
+                if(paused)return@addOnCameraIdleListener
                 map.cameraPosition.target?.let{center=GeoPoint(it.latitude,it.longitude);if(!followPerspective)desiredCamera=map.cameraPosition;onViewportIdle?.invoke(center,zoom);renderPersonal()}
             }
-            map.moveCamera(CameraUpdateFactory.newCameraPosition(desiredCamera))
+            if(!paused)map.moveCamera(CameraUpdateFactory.newCameraPosition(desiredCamera))
             loadStyle()
         }
     }
+    private var styleRequest=0L
     private fun loadStyle(){
+        if(closed)return
+        val request=++styleRequest
+        if(paused){stylePending=true;return}
         val map=renderer?:return
+        stylePending=false
+        removeCallbacks(styleTimeout)
+        postDelayed(styleTimeout,15000L)
         status="Loading map";loadedStyle=null
         map.setStyle(Style.Builder().fromUri(if(nightMode)nightStyle else dayStyle)) { style ->
-            if(closed)return@setStyle
+            if(closed || request!=styleRequest)return@setStyle
             if (nightMode) tuneNight(style)
-            listOf("arrival-flag","history","history-start","history-stops","history-end","trip","future","position","destination","signals","signals-ahead","personal","maneuvers","results","selected-result").forEach { style.addSource(GeoJsonSource(it,emptyFeatures())) }
+            listOf("alternatives","arrival-flag","history","history-start","history-stops","history-end","trip","future","position","destination","signals","signals-ahead","personal","maneuvers","primary-turn","turn-stroke","results","selected-result").forEach { style.addSource(GeoJsonSource(it,emptyFeatures())) }
+            style.addLayer(LineLayer("alternative-casing","alternatives").withProperties(
+                lineColor(if(nightMode)"#10263D" else "#FFFFFF"),lineWidth(9f),
+                lineCap(Property.LINE_CAP_ROUND),lineJoin(Property.LINE_JOIN_ROUND)))
+            style.addLayer(LineLayer("alternative-line","alternatives").withProperties(
+                lineColor(if(nightMode)"#A797DE" else "#7867AC"),lineWidth(5f),
+                lineCap(Property.LINE_CAP_ROUND),lineJoin(Property.LINE_JOIN_ROUND)))
             style.addLayer(LineLayer("trip-line","trip").withProperties(lineColor(Color.rgb(151,166,178)),lineWidth(5f),lineCap(Property.LINE_CAP_ROUND),lineJoin(Property.LINE_JOIN_ROUND)))
             style.addLayer(LineLayer("future-outline","future").withProperties(lineColor(if(nightMode) Color.rgb(17,42,58) else Color.WHITE),lineWidth(11f),lineCap(Property.LINE_CAP_ROUND),lineJoin(Property.LINE_JOIN_ROUND)))
             style.addLayer(LineLayer("future-line","future").withProperties(lineColor(Color.rgb(21,101,192)),lineWidth(7f),lineCap(Property.LINE_CAP_ROUND),lineJoin(Property.LINE_JOIN_ROUND)))
+            style.addLayer(LineLayer("turn-edge","turn-stroke").withProperties(lineColor(Color.WHITE),lineWidth(12f),lineCap(Property.LINE_CAP_ROUND),lineJoin(Property.LINE_JOIN_ROUND)))
+            style.addLayer(LineLayer("turn-core","turn-stroke").withProperties(lineColor("#008DDC"),lineWidth(8f),lineCap(Property.LINE_CAP_ROUND),lineJoin(Property.LINE_JOIN_ROUND)))
+            style.addLayer(SymbolLayer("turn-chevrons","turn-stroke").withProperties(
+                symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),symbolSpacing(80f),textField("›"),textSize(18f),
+                textColor(Color.WHITE),textKeepUpright(false),textAllowOverlap(true),textIgnorePlacement(true)))
             style.addLayer(CircleLayer("destination-dot","destination").withProperties(circleColor(Color.rgb(220,70,64)),circleRadius(8f),circleStrokeColor(Color.WHITE),circleStrokeWidth(3f)))
             style.addLayer(CircleLayer("position-halo","position").withProperties(circleColor(Color.rgb(21,101,192)),circleRadius(17f),circleOpacity(.17f)))
             style.addImage("signal-neutral",signalIcon(false))
@@ -289,11 +379,12 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
             style.addLayer(SymbolLayer("signal-ahead-points","signals-ahead").withProperties(iconImage("signal-highlight"),iconSize(.85f),iconAllowOverlap(true)))
             listOf("↰","↱","↖","↗","↶","⟳","sharp-left","sharp-right").forEach{symbol->style.addImage("maneuver-$symbol",maneuverIcon(symbol))}
             style.addLayer(SymbolLayer("maneuver-points","maneuvers").withProperties(iconImage(org.maplibre.android.style.expressions.Expression.get("icon")),iconSize(.72f),iconAllowOverlap(false),iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT)))
-            style.addImage("vehicle-arrow",vehicleIcon())
-            style.addLayer(SymbolLayer("position-arrow","position").withProperties(iconImage("vehicle-arrow"),iconSize(.65f),iconAllowOverlap(true),iconIgnorePlacement(true),iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT)))
-            listOf("recent","favorite","work","home").forEach{kind->
+            style.addLayer(CircleLayer("turn-halo","primary-turn").withProperties(circleColor("#FFBF47"),circleRadius(0f),circleOpacity(.78f)))
+            style.addLayer(SymbolLayer("primary-arrow","primary-turn").withProperties(iconImage(org.maplibre.android.style.expressions.Expression.get("icon")),
+                iconAllowOverlap(true),iconIgnorePlacement(true),iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT)))
+            listOf("recent","favorite","work","home","park").forEach{kind->
                 style.addImage("personal-$kind-icon",personalIcon(kind))
-                val layer=SymbolLayer("personal-$kind","personal").withProperties(iconImage("personal-$kind-icon"),iconSize(.65f),iconAllowOverlap(false))
+                val layer=SymbolLayer("personal-$kind","personal").withProperties(iconImage("personal-$kind-icon"),iconSize(if(kind=="park").82f else .65f),iconAllowOverlap(kind=="park"))
                 layer.setFilter(org.maplibre.android.style.expressions.Expression.eq(org.maplibre.android.style.expressions.Expression.get("kind"),org.maplibre.android.style.expressions.Expression.literal(kind)))
                 style.addLayer(layer)
             }
@@ -313,7 +404,7 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
                     textOffset(arrayOf(0f,if(id=="history-start") -1.6f else 1.6f)))
                 style.addLayer(label)
             }
-            val flag=Bitmap.createBitmap(64,64,Bitmap.Config.ARGB_8888)
+            val flag=createBitmap(64,64,Bitmap.Config.ARGB_8888)
             val canvas=Canvas(flag)
             val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.WHITE;strokeWidth=8f;strokeCap=Paint.Cap.ROUND}
             canvas.drawLine(13f,8f,13f,59f,paint)
@@ -326,6 +417,8 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
             style.addLayer(SymbolLayer("arrival-marker","arrival-flag").withProperties(
                 iconImage("arrival-flag-icon"),iconAnchor(Property.ICON_ANCHOR_BOTTOM),iconSize(.72f),
                 iconAllowOverlap(true),iconIgnorePlacement(true),iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT)))
+            style.addImage("vehicle-arrow",vehicleIcon())
+            style.addLayer(SymbolLayer("position-arrow","position").withProperties(iconImage("vehicle-arrow"),iconSize(.65f),iconAllowOverlap(true),iconIgnorePlacement(true),iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT)))
             style.addLayer(CircleLayer("result-dots","results").withProperties(
                 circleColor("#1464B4"),circleRadius(13f),circleStrokeWidth(2f),circleStrokeColor(Color.WHITE)))
             style.addLayer(CircleLayer("result-highlight","selected-result").withProperties(
@@ -333,7 +426,9 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
             style.addLayer(SymbolLayer("result-numbers","results").withProperties(
                 textField(org.maplibre.android.style.expressions.Expression.get("label")),
                 textSize(12f),textColor(Color.WHITE),textAllowOverlap(true),textIgnorePlacement(true)))
+            removeCallbacks(styleTimeout)
             loadedStyle=style
+            renderAlternatives()
             renderResults()
             renderHistory()
             lastRenderedRoute=null;lastRenderedFuture=null;lastRenderedPosition=null;lastRenderedDestination=null
@@ -343,11 +438,12 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
         }
     }
     private fun signalIcon(ahead:Boolean):Bitmap{
-        val bitmap=Bitmap.createBitmap(44,64,Bitmap.Config.ARGB_8888)
+        val bitmap=createBitmap(44,64,Bitmap.Config.ARGB_8888)
         val canvas=Canvas(bitmap);val paint=Paint(Paint.ANTI_ALIAS_FLAG)
         paint.color=if(ahead)Color.rgb(251,190,68)else Color.WHITE
         canvas.drawRoundRect(3f,2f,41f,62f,9f,9f,paint)
-        paint.color=Color.rgb(52,65,77);canvas.drawRoundRect(7f,6f,37f,58f,7f,7f,paint)
+        paint.color=Color.rgb(52,65,77)
+        canvas.drawRoundRect(7f,6f,37f,58f,7f,7f,paint)
         // All lamps are neutral; the data describes a mapped signal's location only.
         paint.color=Color.rgb(203,213,225)
         for(y in listOf(16f,32f,48f))canvas.drawCircle(22f,y,5f,paint)
@@ -359,6 +455,7 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
         renderSignals()
     }
     private fun renderSignals(){
+        if(paused)return
         val style=loadedStyle?:return
         fun collection(points:List<GeoPoint>):String=JSONObject().put("type","FeatureCollection").put("features",JSONArray().apply{
             points.forEach{put(JSONObject(point(it)))}
@@ -368,30 +465,59 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
     }
 
     private fun maneuverIcon(symbol:String):Bitmap{
-        val bitmap=Bitmap.createBitmap(60,60,Bitmap.Config.ARGB_8888)
+        val bitmap=createBitmap(60,60,Bitmap.Config.ARGB_8888)
         val canvas=Canvas(bitmap)
         val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.WHITE}
         canvas.drawCircle(30f,30f,29f,paint)
-        paint.color=Color.rgb(19,70,78);canvas.drawCircle(30f,30f,26f,paint)
-        paint.color=Color.WHITE;paint.textSize=37f;paint.typeface=android.graphics.Typeface.DEFAULT_BOLD;paint.textAlign=Paint.Align.CENTER
-        canvas.drawText(when(symbol){"sharp-left"->"↙";"sharp-right"->"↘";else->symbol},30f,30f-(paint.ascent()+paint.descent())/2,paint)
+        paint.color=Color.rgb(19,70,78)
+        canvas.drawCircle(30f,30f,26f,paint)
+        val target=androidx.compose.ui.graphics.Canvas(bitmap.asImageBitmap())
+        target.translate(6f,6f)
+        androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(
+            androidx.compose.ui.unit.Density(1f),androidx.compose.ui.unit.LayoutDirection.Ltr,
+            target,androidx.compose.ui.geometry.Size(48f,48f)
+        ){drawManeuver(symbol)}
         return bitmap
     }
-    fun setManeuvers(points:List<MapManeuver>){
-        if(points==upcomingManeuvers)return
+    private var primary:MapManeuver?=null
+    private var turnScale=.72f
+    private var emphasis=false
+    private var accent=emptyList<GeoPoint>()
+    private val breathe=object:Runnable {
+        override fun run(){
+            if(paused || !emphasis || primary==null || turnScale<1f)return
+            val radius=21f+2f*kotlin.math.sin(android.os.SystemClock.uptimeMillis()*.0038).toFloat()
+            loadedStyle?.getLayerAs<CircleLayer>("turn-halo")?.setProperties(circleRadius(radius))
+            postDelayed(this,100L)
+        }
+    }
+    fun setManeuvers(points:List<MapManeuver>,active:MapManeuver?=null,scale:Float=.72f,
+                     bright:Boolean=false,path:List<GeoPoint> = emptyList()){
+        if(points==upcomingManeuvers && primary==active && turnScale==scale && emphasis==bright && accent==path)return
+        primary=active;turnScale=scale;emphasis=bright;accent=path
         upcomingManeuvers=points;renderManeuvers()
     }
     private fun renderManeuvers(){
+        if(paused)return
         val style=loadedStyle?:return
         val features=JSONArray()
+        val focus=primary
+        style.getSourceAs<GeoJsonSource>("primary-turn")?.setGeoJson(if(focus==null)emptyFeatures() else
+            JSONObject(point(focus.point)).put("properties",JSONObject().put("icon","maneuver-${focus.symbol}")).toString())
+        style.getSourceAs<GeoJsonSource>("turn-stroke")?.setGeoJson(line(accent))
+        style.getLayerAs<SymbolLayer>("primary-arrow")?.setProperties(iconSize(turnScale))
+        style.getLayerAs<CircleLayer>("turn-halo")?.setProperties(circleRadius(if(emphasis)19f else 0f))
+        removeCallbacks(breathe)
+        if(emphasis && turnScale>=1f)postDelayed(breathe,100L)
         upcomingManeuvers.forEach{maneuver->
+            if(focus!=null && RouteProgress.distance(focus.point,maneuver.point)<.032)return@forEach
             val feature=JSONObject(point(maneuver.point));feature.put("properties",JSONObject().put("icon","maneuver-${maneuver.symbol}").put("exit",maneuver.exit));features.put(feature)
         }
         style.getSourceAs<GeoJsonSource>("maneuvers")?.setGeoJson(JSONObject().put("type","FeatureCollection").put("features",features).toString())
     }
 
     private fun vehicleIcon():Bitmap{
-        val result=Bitmap.createBitmap(64,64,Bitmap.Config.ARGB_8888)
+        val result=createBitmap(64,64,Bitmap.Config.ARGB_8888)
         val canvas=Canvas(result)
         val path=Path().apply{moveTo(32f,5f);lineTo(9f,55f);lineTo(32f,45f);lineTo(55f,55f);close()}
         val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE;strokeWidth=7f;strokeJoin=Paint.Join.ROUND;color=Color.WHITE}
@@ -438,7 +564,9 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
         applyCamera(CameraPosition.Builder().target(LatLng(point.lat,point.lon)).zoom(level.toDouble().coerceIn(3.0,20.0)).bearing(0.0).tilt(0.0).padding(0.0,0.0,0.0,0.0).build())
         renderRoute()
     }
-    fun followDriving(point:GeoPoint,bearing:Float?,level:Int=zoom){
+    fun followDriving(point:GeoPoint,bearing:Float?,lens:Lens){
+        val level=lens.zoom
+        drivingTilt=lens.tilt
         pendingFit=null;followPerspective=true;drivingLevel=level
         desiredCamera=CameraPosition.Builder(desiredCamera).target(LatLng(point.lat,point.lon)).bearing((bearing?:0f).toDouble()).build()
         applyDrivingCamera(true)
@@ -454,7 +582,7 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
     fun fit(points:List<GeoPoint>){
         if(points.isEmpty())return
         val map=renderer
-        if(map==null || width==0 || height==0){pendingFit=points;return}
+        if(paused || map==null || width==0 || height==0){pendingFit=points;return}
         pendingFit=null;followPerspective=false
         val distinct=points.distinct()
         if(distinct.size<2){
@@ -471,9 +599,9 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
         // Remove the driving camera padding and bearing before fitting the entire trip.
         map.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(map.cameraPosition).bearing(0.0).tilt(0.0).padding(0.0,0.0,0.0,0.0).build()))
         val landscape=width>height*1.2 && width/resources.displayMetrics.density>=520
-        val left=if(landscape)(width*(if(resultPoints.isNotEmpty()).59 else if(driving).36 else .46)).toInt() else padding
+        val left=if(landscape)(width*(if(resultPoints.isNotEmpty() || driving && alternatives.isNotEmpty()).59 else if(driving).36 else .46)).toInt() else padding
         val top=if(landscape)(height*.10).toInt() else (height*.19).toInt()
-        val bottom=if(resultPoints.isNotEmpty() && !landscape)(height*.54).toInt() else if((summary!=null || sharedStart!=null) && !landscape) (height*.43).toInt() else if(landscape)(height*.12).toInt() else (height*.28).toInt()
+        val bottom=if((resultPoints.isNotEmpty() || driving && alternatives.isNotEmpty()) && !landscape)(height*.54).toInt() else if((summary!=null || sharedStart!=null) && !landscape) (height*.43).toInt() else if(landscape)(height*.12).toInt() else (height*.28).toInt()
         map.easeCamera(CameraUpdateFactory.newLatLngBounds(bounds,left,top,padding,bottom),450)
         renderRoute()
     }
@@ -485,11 +613,48 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
         pendingFit?.let{post{if(!closed)fit(it)}}
         if(driving && followPerspective && (w!=oldw||h!=oldh))post{if(!closed && followPerspective)applyDrivingCamera(false)}
     }
-    fun start(){view.onStart()}
-    fun resume(){view.onResume();paused=false;if(summary!=null)summary?.let{fit(summaryPoints(it))} else if(driving && followPerspective)applyDrivingCamera(false)else applyCamera(desiredCamera);renderRoute();renderPersonal()}
-    fun pause(){paused=true;view.onPause()}
-    fun stop(){view.onStop()}
+    private fun resumeView(){
+        view.onResume()
+        if(stylePending)loadStyle()
+        if(status=="Loading map"){
+            removeCallbacks(styleTimeout)
+            postDelayed(styleTimeout,15000L)
+        }
+        val trip=summary
+        val fitPoints=pendingFit
+        when {
+            trip!=null -> fit(summaryPoints(trip))
+            fitPoints!=null -> fit(fitPoints)
+            driving && followPerspective -> applyDrivingCamera(false)
+            else -> applyCamera(desiredCamera)
+        }
+        if(overlaysPending){
+            overlaysPending=false
+            renderAlternatives()
+            renderHistory()
+            renderResults()
+        }
+        renderRoute()
+        renderPersonal()
+        renderManeuvers()
+        renderSignals()
+        renderer?.triggerRepaint()
+    }
+    fun start()=lifecycle.start()
+    fun resume()=lifecycle.resume()
+    fun pause(){
+        removeCallbacks(styleTimeout)
+        removeCallbacks(breathe)
+        lifecycle.pause()
+    }
+    fun stop()=lifecycle.stop()
     fun lowMemory(){view.onLowMemory()}
     fun save(out:Bundle){view.onSaveInstanceState(out)}
-    fun close(){if(!closed){closed=true;loadedStyle=null;renderer=null;view.onDestroy()}}
+    fun close(){
+        removeCallbacks(styleTimeout)
+        loadedStyle=null
+        renderer=null
+        removeCallbacks(breathe)
+        lifecycle.close()
+    }
 }

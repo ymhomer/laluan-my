@@ -1,8 +1,23 @@
 # Laluan MY device acceptance plan
 
-Build 33 is an alpha. This document lists checks to run on Android. All rows begin unverified. Use a parked car, a passenger, an emulator or a controlled GPS replay for interactions. Record Android version, device, app version, locale, display size and provider status with each result. Avoid real home or work locations in shared test evidence.
+Build 34 is an alpha. This document lists checks to run on Android. All rows begin unverified. Use a parked car, a passenger, an emulator or a controlled GPS replay for interactions. Record Android version, device, app version, locale, display size and provider status with each result. Avoid real home or work locations in shared test evidence.
 
-## Build 33 smart driving
+## Build 34 commute and update checks
+
+| Scenario | Expected result |
+| --- | --- |
+| Upgrade from signed Build 33 and visit Settings | Home, Work, trips and preferences survive. About shows 0.9.2-alpha.2 and Build 34. Only About opens App updates. Back returns to About. |
+| Check repeatedly with a current catalogue, then simulate timeout, rate limiting and interrupted cleanup | The current build shows Up to date. Unverified responses preserve the last successful timestamp. Cleanup cannot replace a successful result. |
+| Start at 17:06 on a workday 200 m from Work with ±100 m accuracy and Home several kilometres away | The preview counts down for five seconds. The screen stays awake without turn instructions. Improve to ±30 m after 25 seconds. Recalculate from the better position without a second countdown. |
+| Keep the idle map open at 15:59 through 16:00. Repeat in the morning, with the app paused, on a weekend and with Skip today | Check the correct destination. No automatic trip on a disabled day or while the app is hidden. |
+| Replay precision changes at 40, 50, 150, 500 and 1,000 m, then repeat on both sides of each boundary | Compare with the README. Require precise GPS for spoken turns. A stale fix cannot complete the countdown. |
+| Approach the 1.5 km departure boundary. Repeat near the destination | Check manual confirmation at uncertain boundaries. Suppress the offer within 300 m of the destination. |
+| Cancel, retry in Settings, defer ten minutes, pause mid-countdown, find the car and select a different destination | No unintended start. Other trips, unavailable routes and weak GPS do not consume the time slot. |
+| Walk to the car, move away and stop again | No repeated rerouting at the parked position. Normal route matching resumes as movement becomes clear. |
+| Save three matching completed trips. Toggle usual routes and edit the schedule | A local median appears for eligible trips. The suggestion does not edit either departure time. |
+| Use a small landscape display and large text in each language | Verify status, countdown, later, cancel and parking actions stay readable and reachable. |
+
+## Build 33 smart driving (regression reference)
 
 | Check | Expected outcome |
 | --- | --- |

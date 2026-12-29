@@ -19,7 +19,7 @@ jobs:
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
       - name: Compile and lint
-        run: bash gradlew :app:assembleRelease :app:lintVitalRelease
+        run: bash gradlew :app:assembleRelease :app:lintRelease
       - name: Run guidance checks
         run: python3 tests/check_guidance.py
       - uses: actions/upload-artifact@v4
