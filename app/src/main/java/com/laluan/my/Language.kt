@@ -432,5 +432,42 @@ Exit left|Keluar kiri|左侧出口|左側出口|இடது வெளியே�
 Exit right|Keluar kanan|右侧出口|右側出口|வலது வெளியேற்றம்
 Ramp|Susur|匝道|匝道|சாய்வுப்பாதை
 Ramp left|Susur kiri|左侧匝道|左側匝道|இடது சாய்வுப்பாதை
-Ramp right|Susur kanan|右侧匝道|右側匝道|வலது சாய்வுப்பாதை"""
+Ramp right|Susur kanan|右侧匝道|右側匝道|வலது சாய்வுப்பாதை
+Toll|Tol|收费|收費|சுங்கம்
+Tolls avoided|Tol dielakkan|已避开收费路段|已避開收費路段|சுங்கம் தவிர்க்கப்பட்டது
+Tolls unverified|Tol belum disahkan|收费情况未知|收費情況未知|சுங்கம் உறுதியாகவில்லை
+Prefer toll-free routes|Utamakan laluan tanpa tol|优先免收费路线|優先免收費路線|சுங்கமில்லா வழிகளுக்கு முன்னுரிமை
+Toll plaza|Plaza tol|收费站|收費站|சுங்கச்சாவடி
+Toll road ahead|Jalan bertol di hadapan|前方收费路段|前方收費路段|முன்னால் சுங்கச் சாலை
+Toll calculator|Kalkulator tol|通行费计算器|通行費計算器|சுங்கக் கணிப்பான்
+Check speed|Semak kelajuan|请注意车速|請注意車速|வேகத்தைக் கவனிக்கவும்
+Speed camera|Kamera had laju|测速摄像机|測速照相機|வேகக் கேமரா
+Red-light camera|Kamera lampu merah|闯红灯摄像机|闖紅燈照相機|சிவப்பு விளக்கு கேமரா
+Speed limit ahead|Had laju di hadapan|前方限速|前方限速|முன்னால் வேக வரம்பு
+Road speed limits|Had laju jalan|显示道路限速|顯示道路限速|சாலை வேக வரம்புகள்
+Mapped camera reminders|Peringatan kamera pada peta|地图摄像机提醒|地圖攝影機提醒|வரைபடக் கேமரா நினைவூட்டல்கள்
+Weather warning|Amaran cuaca|天气警报|天氣警報|வானிலை எச்சரிக்கை
+Weather warnings|Amaran cuaca|天气警报|天氣警報|வானிலை எச்சரிக்கைகள்
+Weather unavailable|Cuaca tidak tersedia|天气信息暂不可用|天氣資訊暫不可用|வானிலை கிடைக்கவில்லை
+No active warnings returned|Tiada amaran aktif diterima|未收到有效警报|未收到有效警報|நடப்பு எச்சரிக்கை கிடைக்கவில்லை
+District weather warnings|Amaran cuaca daerah|地区天气警报|地區天氣警報|மாவட்ட வானிலை எச்சரிக்கைகள்
+Rest areas ahead|Kawasan rehat di hadapan|前方休息站|前方休息站|முன்னால் ஓய்விடங்கள்
+Show nearby parking on arrival|Tunjuk parkir berdekatan apabila tiba|到达时显示附近停车场|抵達時顯示附近停車場|வந்ததும் அருகிலுள்ள வாகன நிறுத்தங்களைக் காட்டு
+Learn confirmed parking entrances|Pelajari pintu masuk parkir yang disahkan|学习已确认的停车入口|學習已確認的停車入口|உறுதிசெய்த நுழைவாயில்களை நினைவில் கொள்
+Usual parking entrance|Pintu masuk parkir biasa|常用停车入口|常用停車入口|வழக்கமான நுழைவாயில்
+Parking history cleared|Sejarah parkir dipadam|停车记录已清除|停車紀錄已清除|நிறுத்த வரலாறு அழிக்கப்பட்டது
+Clear parking entrances|Padam pintu masuk parkir|清除停车入口记录|清除停車入口紀錄|நுழைவாயில்களை நீக்கு
+Parked here|Diletakkan di sini|已在此停车|已在此停車|இங்கே நிறுத்தப்பட்டது
+Parked|Parkir|已停车|已停車|நிறுத்தினேன்
+Saved|Disimpan|已保存|已儲存|சேமித்தது
+Stop and wait for precise GPS|Berhenti dan tunggu GPS tepat|请停车并等待精确定位|請停車並等待精確定位|நிறுத்தி துல்லிய GPS கிடைக்கும் வரை காத்திருங்கள்
+Parking saved|Parkir disimpan|已保存停车位置|已儲存停車位置|நிறுத்துமிடம் சேமிக்கப்பட்டது
+Live road information|Maklumat jalan langsung|实时道路信息|即時道路資訊|நேரடி சாலைத் தகவல்
+Available parking bays|Petak parkir tersedia|剩余车位|剩餘車位|காலி இடங்கள்
+Camera locations|Lokasi kamera|摄像机位置|攝影機位置|கேமரா இடங்கள்
+Flood warnings|Amaran banjir|水灾警报|水災警報|வெள்ள எச்சரிக்கைகள்
+Road closures|Penutupan jalan|道路封闭|道路封閉|சாலை மூடல்கள்
+Parking entrance|Pintu masuk parkir|停车场入口|停車場入口|நிறுத்துமிட நுழைவாயில்
+Paid|Berbayar|收费|收費|கட்டணம்
+Free|Percuma|免费|免費|இலவசம்"""
 }

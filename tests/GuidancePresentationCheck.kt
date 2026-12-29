@@ -50,7 +50,7 @@ fun main(){
     check(fuelAccess(route,0.0,listOf(a,b,left),left,false)?.side=="Left")
     check(fuelAccess(route,0.0,listOf(a,b,right),right,false)?.side=="Right")
     check(fuelAccess(route,1.3,listOf(c,b,left),left,false)==null)
-    check(fuelAccess(route,0.0,listOf(a,b,left),left,true)?.side==null)
+    check(fuelAccess(route,0.0,listOf(a,b,left),left,true)?.side=="Left")
     check(fuelDistance(.499)=="500 m" && fuelDistance(1.2)=="1.2 km")
     check(stationBrand("Petronas Klang")=="petronas" && stationBrand("Petron Jalan")=="petron")
     val record=TripSummary("Home",120,2.2,86400000L,true,listOf(road),emptyList(),savedKey="home")

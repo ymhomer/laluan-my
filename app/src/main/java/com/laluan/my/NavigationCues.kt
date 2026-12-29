@@ -14,7 +14,7 @@ internal class NavigationCues(context:Context,private val focus:GuidanceAudio){
     private val samples=mapOf(Cue.START to R.raw.cue_start,Cue.TURN to R.raw.cue_turn,
         Cue.DEVIATION to R.raw.cue_deviation,Cue.ROUTED to R.raw.cue_routed,Cue.LOST to R.raw.cue_lost,
         Cue.FOUND to R.raw.cue_found,Cue.STOP to R.raw.cue_stop,Cue.ARRIVAL to R.raw.cue_arrival,
-        Cue.FUEL to R.raw.cue_fuel,Cue.END to R.raw.cue_end).mapValues { pool.load(context,it.value,1) }
+        Cue.SPEED to R.raw.cue_turn,Cue.FUEL to R.raw.cue_fuel,Cue.END to R.raw.cue_end).mapValues { pool.load(context,it.value,1) }
     private val handler=Handler(Looper.getMainLooper())
     private var gate=CueGate()
     private var stream=0

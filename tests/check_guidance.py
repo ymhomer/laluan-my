@@ -46,7 +46,7 @@ classpath = os.pathsep.join(str(item) for item in [
     *lib.glob("kotlin-stdlib-*.jar"), sdk / "platforms/android-36/android.jar"
 ])
 sources = [
-    "RouteProgress", "TripHistory", "GuidancePresentation", "RerouteDirection",
+    "RoadPolicy", "RouteProgress", "TripHistory", "GuidancePresentation", "RerouteDirection",
     "FuelGuidance", "UsualRoute", "SharedDestination", "PlusCode", "PlaceSearch",
     "Language", "TripEdit", "TripActions", "SmartDrive", "CommutePolicy", "ForegroundRecovery", "ReleasePolicy", "JunctionGuidance", "TripExport",
 ]
@@ -62,3 +62,19 @@ with TemporaryDirectory() as directory:
     for check in checks:
         subprocess.run(["java", "-cp", str(jar) + os.pathsep + classpath,
                         "com.laluan.my." + check.stem + "Kt"], check=True)
+
+    # Exercise the actual road parsers separately so the minimal JSON fixture
+    # adapter cannot shadow Android types in unrelated checks.
+    fixtures = root / "tests/fixtures"
+    road_jar = Path(directory) / "roads.jar"
+    dependencies = os.pathsep.join(str(item) for item in [
+        *lib.glob("kotlin-stdlib-*.jar"), *lib.glob("groovy-*.jar")
+    ])
+    subprocess.run([
+        "java", "-cp", str(lib / "*"), "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
+        "-no-stdlib", "-no-reflect", "-classpath", dependencies, "-d", road_jar,
+        src / "RoadPolicy.kt", src / "RouteProgress.kt", src / "RoadData.kt",
+        fixtures / "Adapter.kt", fixtures / "Fixtures.kt",
+    ], check=True)
+    subprocess.run(["java", "-cp", str(road_jar) + os.pathsep + dependencies,
+                    "com.laluan.my.FixturesKt"], check=True)

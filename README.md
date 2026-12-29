@@ -2,13 +2,26 @@
 
 A personal, non-profit, open-source Android navigation companion for Malaysia. Created and maintained by Alan Tan with AI assistance from ChatGPT and OpenAI Codex.
 
-**0.9.2 Alpha 2 · Build 34** · 29 December 2026 · Android 8.0 or later
+**0.9.2 Alpha 3 · Build 35** · 29 December 2026 · Android 8.0 or later
 
 [Download a published APK](https://github.com/ymhomer/laluan-my/releases) · [Changelog](CHANGELOG.md) · [Device tests](DEVICE-TESTS.md) · [Report a problem](#report-a-problem)
 
-Look for `LaluanMY-v0.9.2-alpha.2-build34.apk` under the matching release. Source builds can precede publication. This alpha still needs device and road testing. Review your route before departure and follow road signs. ETAs exclude live traffic. Mapped signals do not show live light phases.
+Look for `LaluanMY-v0.9.2-alpha.3-build35.apk` under the matching release. Source builds can precede publication. This alpha still needs device and road testing. Review your route before departure and follow road signs. ETAs exclude live traffic. Mapped signals do not show live light phases.
 
-## What's new in Build 34
+## What's new in Build 35
+
+### Driving in Malaysia
+
+- Read distance, turn and road name in that order. The yellow hexagon identifies a route like **181** or **E5**. An exit number has its own label. The custom shield belongs to the guidance card. The base map uses the map provider's own symbols.
+- A fuel chevron points toward a mapped access branch. Distance counts down to the branch. The app suppresses uncertain, reverse and disconnected approaches. Sparse mapping may hide some stations and R&R stops.
+- **Prefer toll-free routes** compares available alternatives. A substantially longer detour or a failed exclusion can still give you a tolled route. Purple highlights known paid sections. **Tolls unverified** means the provider supplied insufficient evidence. A posted Class 1 amount at a supported LATAR plaza only covers that plaza. Verify current rates with the operator.
+- Mapped speed limits require a matching road segment. A sustained excess can trigger a reminder. Camera reminders require a directed enforcement relation matching your route. Coverage is partial. Use posted signs and drive within the legal limit regardless of alerts. Urgent guidance takes precedence.
+- At arrival, tap a blue **P** to route to a mapped parking place. Tap grouped pins to zoom. The list favours mapped entrances and considers estimated driving time, fees when known and straight-line distance to the destination. Confirm **Parked here** when stopped with precise GPS. The original arrival stays on the trip. End guidance with **×**.
+- Optional parking entrance learning uses repeated confirmations for saved destinations. Clear learned entrances separately from your last parking pin. Mapped parking does not guarantee public access or a free bay.
+- The traffic directory includes official road, camera, parking and flood resources. Optional MET Malaysia alerts use district names and current warning validity. Weather coverage depends on the district match and network. Operator availability, flood maps and road closures open externally.
+
+Sources include [JKR traffic signs, §1C.11](https://glob.com.my/user_profile/files/MANUAL_ON_TRAFFIC_CONTROL_DEVICES___STANDARD_TRAFFIC_SIGNS_APPLICATION_2019.pdf#page=25), [Federal Gazette P.U. (A) 283/2026](https://lom.agc.gov.my/ilims/upload/portal/akta/outputp/3646073/PUA%20283_2026.pdf#page=12), [MET Malaysia through data.gov.my](https://developer.data.gov.my/realtime-api/weather), OpenStreetMap and OSRM.
+
 
 ### Smart commute
 
@@ -79,7 +92,7 @@ After switching apps, the map resumes and guidance controls reappear. The contro
 
 Home, Work, favorites, recent destinations, settings and trip checkpoints are stored on the device. Relevant location coordinates, route requests and search text are sent to configured service providers as needed. Optional data-only service configuration checks can be disabled. Navigation needs location permission and uses an active-trip foreground service. The app observes ordinary audio mode for optional call indications. It does not collect caller identity or phone state. The project does not operate an analytics service.
 
-Commute planning sends the same route request as manual planning. System reminders use local time and can reschedule after restart without background location access. Parking stores one location and note on this phone. Turning parking memory off deletes the pin. Optional turn learning keeps up to 100 approximate junction keys per list on the device, including approach direction and turn type. Repeated deviations can include intentional detours. Use **Smart guidance → Clear turn history** to delete both lists.
+Commute planning sends the same route request as manual planning. System reminders use local time and can reschedule after restart without background location access. Parking stores one location and note on this phone. Optional entrance learning stores separate entrance coordinates and visit counts. Road and parking lookups send route coordinates and nearby locations to Overpass and routing providers. Weather requests download public warnings for local filtering. Turning parking memory off deletes the pin. Optional turn learning keeps up to 100 approximate junction keys per list on the device, including approach direction and turn type. Repeated deviations can include intentional detours. Use **Smart guidance → Clear turn history** to delete both lists.
 
 While navigating, the app saves an active trace in private storage about every 20 seconds and at lifecycle or itinerary changes. Recovery may lose the last unsaved fixes. After process death, guidance needs a fresh position and online route calculation. Time spent with the process stopped is excluded from the recovered elapsed time. A new trip replaces the unfinished one. Only the latest 100 saved trips are kept.
 
@@ -100,9 +113,9 @@ On Windows, replace `./gradlew` with `gradlew.bat`. The debug APK appears at `ap
 ### Publishing an update
 
 1. Increment the Android version code and align the project metadata, Gradle, user agents, homepage, change history and device tests. Keep the signing key outside Git.
-2. Run the build and tests above. Verify the candidate with `python3 tests/release_metadata.py path/to/LaluanMY-v0.9.2-alpha.2-build34.apk`. Use the correct filename for each build.
+2. Run the build and tests above. Verify the candidate with `python3 tests/release_metadata.py path/to/LaluanMY-v0.9.2-alpha.3-build35.apk`. Use the correct filename for each build.
 3. Integrate reviewed source, documentation, tests and workflows into `main`. Recheck the resulting tree and tag the verified commit. Preserve all previous tags and releases.
-4. Use the matching GitHub tag, such as `v0.9.2-alpha.2`. Mark Alpha, Beta and RC builds as pre-releases. Attach one signed APK with the exact name, such as `LaluanMY-v0.9.2-alpha.2-build34.apk`. GitHub release metadata must include its SHA-256 digest.
+4. Use the matching GitHub tag, such as `v0.9.2-alpha.3`. Mark Alpha, Beta and RC builds as pre-releases. Attach one signed APK with the exact name, such as `LaluanMY-v0.9.2-alpha.3-build35.apk`. GitHub release metadata must include its SHA-256 digest.
 5. Compare the two remote Git trees at publication. Verify the public download against the tagged metadata and the previous signer. The read-only **Audit published APK** workflow supports the `LALUAN_SIGNER_SHA256` certificate fingerprint variable. Confirm the previous version detects the update and the new version does not offer itself again. Report any outstanding differences.
 
 ## Technology and services

@@ -18,7 +18,7 @@ internal enum class Scope(val label:String) {
 internal enum class Cue(val title:String, val enabled:Boolean=true) {
     START("Start navigation"), TURN("Upcoming turns",false), DEVIATION("Off route"),
     ROUTED("Route ready"), LOST("GPS unavailable"), FOUND("GPS recovered"),
-    STOP("Arrived at stop"), ARRIVAL("Arrived"), FUEL("Fuel",false), END("End navigation")
+    STOP("Arrived at stop"), ARRIVAL("Arrived"), FUEL("Fuel",false), SPEED("Check speed"), END("End navigation")
 }
 
 internal class CueGate {

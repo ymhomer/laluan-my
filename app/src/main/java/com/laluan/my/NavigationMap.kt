@@ -187,6 +187,65 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
         source.setGeoJson(JSONObject().put("type","FeatureCollection").put("features",features).toString())
     }
     var onResultClick:((Int)->Unit)?=null
+    var tollSegments=emptyList<RoadSpan>()
+    var tollTracker:RouteProgress?=null
+    var tollProgress=0.0
+    private var renderedPaid=""
+    private var cachedPaid:List<RoadSpan>?=null
+    private var cachedTracker:RouteProgress?=null
+    private var cachedStart=-1.0
+    private var cachedEnd=-1.0
+    private var bays=emptyList<GeoPoint>()
+    private var groups=emptyList<List<Int>>()
+    private var bayZoom=-1
+    var onParkingClick:((GeoPoint)->Unit)?=null
+    private var pinRevision=0
+
+    fun parking(points:List<GeoPoint>){
+        if(bays==points)return
+        bays=points
+        bayZoom=-1
+        drawParking()
+    }
+    private fun drawParking(){
+        val style=loadedStyle?:return
+        if(paused || bayZoom==zoom)return
+        bayZoom=zoom
+        val metres=if(zoom>=19)0.0 else (36.0*156543.0/(1 shl zoom.coerceIn(0,22))).coerceIn(6.0,700.0)
+        pinRevision++
+        groups=groupedParking(bays,metres)
+        val items=JSONArray()
+        groups.forEachIndexed{i,group->
+            val props=JSONObject().put("revision",pinRevision.toString()).put("group",i.toString()).put("label",if(group.size==1)"P" else "P"+group.size)
+            items.put(JSONObject(point(bays[group.first()])).put("properties",props))
+        }
+        style.getSourceAs<GeoJsonSource>("parking")?.setGeoJson(JSONObject().put("type","FeatureCollection").put("features",items).toString())
+    }
+    private fun drawPaid(style:Style){
+        val routeIndex=tollTracker
+        val visible=routeIndex!=null && summary==null && route.isNotEmpty() && !routeUncertain
+        val from=if(driving && visible)tollProgress else 0.0
+        val until=if(!visible)0.0 else if(driving && followPerspective)from+6 else routeIndex!!.lengthKm
+        if(cachedTracker===routeIndex && cachedPaid===tollSegments && cachedStart==from && cachedEnd==until)return
+        cachedPaid=tollSegments
+        cachedTracker=routeIndex
+        cachedStart=from
+        cachedEnd=until
+        val lines=JSONArray()
+        if(routeIndex!=null && visible){
+            for(span in tollSegments){
+                if(span.end<=from || span.start>=until)continue
+                val section=routeIndex.highlight(maxOf(from,span.start),minOf(until,span.end))
+                if(section.size>=2)lines.put(JSONArray().apply{section.forEach{put(coord(it))}})
+            }
+        }
+        val data=if(lines.length()==0)emptyFeatures() else feature("MultiLineString",lines)
+        if(data!=renderedPaid){
+            style.getSourceAs<GeoJsonSource>("tolls")?.setGeoJson(data)
+            renderedPaid=data
+        }
+    }
+
     private var resultPoints=emptyList<GeoPoint>()
     private var highlighted=-1
 
@@ -310,6 +369,15 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
                     onArrivalClick?.invoke()
                     return@addOnMapClickListener true
                 }
+                if(bays.isNotEmpty() && resultPoints.isEmpty()){
+                    val group=map.queryRenderedFeatures(bounds,"parking-dots").firstOrNull()
+                        ?.takeIf{it.getStringProperty("revision")==pinRevision.toString()}?.getStringProperty("group")?.toIntOrNull()?.let{groups.getOrNull(it)}
+                    if(group!=null){
+                        if(group.size>1 && zoom<20)focus(bays[group.first()],minOf(20,zoom+2))
+                        else onParkingClick?.invoke(bays[group.first()])
+                        return@addOnMapClickListener true
+                    }
+                }
                 val result=map.queryRenderedFeatures(bounds,"result-dots").firstOrNull()?.getStringProperty("id")?.toIntOrNull()
                 if(result!=null){
                     onResultClick?.invoke(result)
@@ -337,7 +405,7 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
             }
             map.addOnCameraIdleListener {
                 if(paused)return@addOnCameraIdleListener
-                map.cameraPosition.target?.let{center=GeoPoint(it.latitude,it.longitude);if(!followPerspective)desiredCamera=map.cameraPosition;onViewportIdle?.invoke(center,zoom);renderPersonal()}
+                map.cameraPosition.target?.let{center=GeoPoint(it.latitude,it.longitude);if(!followPerspective)desiredCamera=map.cameraPosition;onViewportIdle?.invoke(center,zoom);renderPersonal();drawParking()}
             }
             if(!paused)map.moveCamera(CameraUpdateFactory.newCameraPosition(desiredCamera))
             loadStyle()
@@ -356,7 +424,7 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
         map.setStyle(Style.Builder().fromUri(if(nightMode)nightStyle else dayStyle)) { style ->
             if(closed || request!=styleRequest)return@setStyle
             if (nightMode) tuneNight(style)
-            listOf("alternatives","arrival-flag","history","history-start","history-stops","history-end","trip","future","position","destination","signals","signals-ahead","personal","maneuvers","primary-turn","turn-stroke","results","selected-result").forEach { style.addSource(GeoJsonSource(it,emptyFeatures())) }
+            listOf("parking","tolls","alternatives","arrival-flag","history","history-start","history-stops","history-end","trip","future","position","destination","signals","signals-ahead","personal","maneuvers","primary-turn","turn-stroke","results","selected-result").forEach { style.addSource(GeoJsonSource(it,emptyFeatures())) }
             style.addLayer(LineLayer("alternative-casing","alternatives").withProperties(
                 lineColor(if(nightMode)"#10263D" else "#FFFFFF"),lineWidth(9f),
                 lineCap(Property.LINE_CAP_ROUND),lineJoin(Property.LINE_JOIN_ROUND)))
@@ -366,6 +434,7 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
             style.addLayer(LineLayer("trip-line","trip").withProperties(lineColor(Color.rgb(151,166,178)),lineWidth(5f),lineCap(Property.LINE_CAP_ROUND),lineJoin(Property.LINE_JOIN_ROUND)))
             style.addLayer(LineLayer("future-outline","future").withProperties(lineColor(if(nightMode) Color.rgb(17,42,58) else Color.WHITE),lineWidth(11f),lineCap(Property.LINE_CAP_ROUND),lineJoin(Property.LINE_JOIN_ROUND)))
             style.addLayer(LineLayer("future-line","future").withProperties(lineColor(Color.rgb(21,101,192)),lineWidth(7f),lineCap(Property.LINE_CAP_ROUND),lineJoin(Property.LINE_JOIN_ROUND)))
+            style.addLayer(LineLayer("toll-line","tolls").withProperties(lineColor("#9543D4"),lineWidth(7f),lineCap(Property.LINE_CAP_ROUND),lineJoin(Property.LINE_JOIN_ROUND)))
             style.addLayer(LineLayer("turn-edge","turn-stroke").withProperties(lineColor(Color.WHITE),lineWidth(12f),lineCap(Property.LINE_CAP_ROUND),lineJoin(Property.LINE_JOIN_ROUND)))
             style.addLayer(LineLayer("turn-core","turn-stroke").withProperties(lineColor("#008DDC"),lineWidth(8f),lineCap(Property.LINE_CAP_ROUND),lineJoin(Property.LINE_JOIN_ROUND)))
             style.addLayer(SymbolLayer("turn-chevrons","turn-stroke").withProperties(
@@ -417,6 +486,10 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
             style.addLayer(SymbolLayer("arrival-marker","arrival-flag").withProperties(
                 iconImage("arrival-flag-icon"),iconAnchor(Property.ICON_ANCHOR_BOTTOM),iconSize(.72f),
                 iconAllowOverlap(true),iconIgnorePlacement(true),iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT)))
+            style.addLayer(CircleLayer("parking-dots","parking").withProperties(circleColor("#005C9B"),circleRadius(15f),circleStrokeWidth(2f),circleStrokeColor(Color.WHITE)))
+            style.addLayer(SymbolLayer("parking-labels","parking").withProperties(
+                textField(org.maplibre.android.style.expressions.Expression.get("label")),
+                textSize(13f),textColor(Color.WHITE),textAllowOverlap(true),textIgnorePlacement(true)))
             style.addImage("vehicle-arrow",vehicleIcon())
             style.addLayer(SymbolLayer("position-arrow","position").withProperties(iconImage("vehicle-arrow"),iconSize(.65f),iconAllowOverlap(true),iconIgnorePlacement(true),iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT)))
             style.addLayer(CircleLayer("result-dots","results").withProperties(
@@ -427,6 +500,7 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
                 textField(org.maplibre.android.style.expressions.Expression.get("label")),
                 textSize(12f),textColor(Color.WHITE),textAllowOverlap(true),textIgnorePlacement(true)))
             removeCallbacks(styleTimeout)
+            renderedPaid="";cachedPaid=null;bayZoom=-1
             loadedStyle=style
             renderAlternatives()
             renderResults()
@@ -540,6 +614,7 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
     fun renderRoute(){
         if(paused)return
         val style=loadedStyle?:return
+        drawPaid(style);drawParking()
         val overview=if(driving && !followPerspective && remainingRoute!=null) route else emptyList()
         val future=if(summary!=null)emptyList() else if(driving)remainingRoute?:route else route
         val pos=if(sharedStart!=null || summary!=null)null else if(driving)guidancePosition?:gps else gps

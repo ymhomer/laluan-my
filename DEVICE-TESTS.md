@@ -1,6 +1,21 @@
 # Laluan MY device acceptance plan
 
-Build 34 is an alpha. This document lists checks to run on Android. All rows begin unverified. Use a parked car, a passenger, an emulator or a controlled GPS replay for interactions. Record Android version, device, app version, locale, display size and provider status with each result. Avoid real home or work locations in shared test evidence.
+Build 35 is an alpha. This document lists checks to run on Android. All rows begin unverified. Use a parked car, a passenger, an emulator or a controlled GPS replay for interactions. Record Android version, device, app version, locale, display size and provider status with each result. Avoid real home or work locations in shared test evidence.
+
+## Build 35 road and arrival checks
+
+| Scenario | Expected result |
+| --- | --- |
+| Upgrade from 34, then recheck | Matching signer, saved places retained and no self-update. |
+| Day, night, narrow landscape, large text, Tamil and Chinese | Distance above turn, smaller road label, 181 shield separate from exit and lanes. No clipped controls. |
+| Flyover above a forecourt, parallel road, median and missed entrance | No false countdown to a station centre. A verified branch has a left or right chevron and disappears after passing. |
+| Temporary heading drift, complex junction and forward reroute | Brief noise does not force a U-turn. A comparable forward option is preferred. |
+| Paid, avoided, unavailable and mixed route | Compare options, purple known stretches only, unverified state preserved, amount limited to a supported plaza. Check recalculation and passing the plaza. |
+| Opposite camera direction, unknown limit, limit change, signal-only fallback | Hide uncertain warnings. Test suppression near turns and speed alert cooldown. |
+| R&R and district warnings | Confirm route access, off switch, expiry in Malaysia time, unavailable service and foreground recovery. |
+| Arrive near multiple lots, tap cluster then entrance | Zoom and navigate to chosen pin. Retain original arrival, reject stale results, prevent duplicate summaries. |
+| Confirm while moving, GPS loss, two parked visits, rotation | Require stopped fresh fix, remember a verified entrance only with learning enabled, test clearing and trip recovery. |
+| Offline or slow providers | Guidance stays interactive, no invented availability or toll-free claims. Test external directory links on a connected device. |
 
 ## Build 34 commute and update checks
 

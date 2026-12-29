@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.9.2-alpha.3 · Build 35 — 2026-12-29
+
+### Driving in Malaysia
+
+- Read distance, turn and road name in that order. The yellow hexagon identifies a route like **181** or **E5**. An exit number has its own label. The custom shield belongs to the guidance card. The base map uses the map provider's own symbols.
+- A fuel chevron points toward a mapped access branch. Distance counts down to the branch. The app suppresses uncertain, reverse and disconnected approaches. Sparse mapping may hide some stations and R&R stops.
+- **Prefer toll-free routes** compares available alternatives. A substantially longer detour or a failed exclusion can still give you a tolled route. Purple highlights known paid sections. **Tolls unverified** means the provider supplied insufficient evidence. A posted Class 1 amount at a supported LATAR plaza only covers that plaza. Verify current rates with the operator.
+- Mapped speed limits require a matching road segment. A sustained excess can trigger a reminder. Camera reminders require a directed enforcement relation matching your route. Coverage is partial. Use posted signs and drive within the legal limit regardless of alerts. Urgent guidance takes precedence.
+- At arrival, tap a blue **P** to route to a mapped parking place. Tap grouped pins to zoom. The list favours mapped entrances and considers estimated driving time, fees when known and straight-line distance to the destination. Confirm **Parked here** when stopped with precise GPS. The original arrival stays on the trip. End guidance with **×**.
+- Optional parking entrance learning uses repeated confirmations for saved destinations. Clear learned entrances separately from your last parking pin. Mapped parking does not guarantee public access or a free bay.
+- The traffic directory includes official road, camera, parking and flood resources. Optional MET Malaysia alerts use district names and current warning validity. Weather coverage depends on the district match and network. Operator availability, flood maps and road closures open externally.
+
+Sources include [JKR traffic signs, §1C.11](https://glob.com.my/user_profile/files/MANUAL_ON_TRAFFIC_CONTROL_DEVICES___STANDARD_TRAFFIC_SIGNS_APPLICATION_2019.pdf#page=25), [Federal Gazette P.U. (A) 283/2026](https://lom.agc.gov.my/ilims/upload/portal/akta/outputp/3646073/PUA%20283_2026.pdf#page=12), [MET Malaysia through data.gov.my](https://developer.data.gov.my/realtime-api/weather), OpenStreetMap and OSRM.
+
+### Navigation reliability
+
+- Favour comparable forward options when rerouting. Require sustained heading disagreement before treating direction as inconsistent. Group adjacent toll spans and fall back to signal-only lookups if the combined road request fails.
+
 ## 0.9.2-alpha.2 · Build 34 — 2026-12-29
 
 ### Smart commute
