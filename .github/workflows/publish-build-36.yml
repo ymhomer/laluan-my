@@ -1,0 +1,76 @@
+name: Publish signed Alpha 1 Build 36
+on:
+  push:
+    branches: ['release-publish/build-36']
+    paths: ['.github/workflows/publish-build-36.yml']
+permissions:
+  contents: write
+concurrency: publish-laluan-build-36
+jobs:
+  publish:
+    if: github.repository == 'ymhomer/laluan-my' && github.ref == 'refs/heads/release-publish/build-36'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify signed APK, upload to draft, verify asset and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import base64, hashlib, json, pathlib, subprocess
+          repo = "ymhomer/laluan-my"
+          base = "repos/" + repo + "/"
+          tag = "v0.9.3-alpha.1"
+          source = "a81812f1f491dae7867969636d0fbe235b866d4b"
+          asset = "LaluanMY-v0.9.3-alpha.1-build36.apk"
+          digest = "6108faae58988aaf8b6b469a2c89378a624ad7b0bb61c59304ca2e11615a72cf"
+          parts = ["31fd6f5dc8d6ee209499a5926e115a2745159254", "d78a32e86cfb97205da0b2badc8070e2ca0d2361", "48ca3a87aadda14f953bd66469bdf56fdc64bf28", "f088b0ce02f0d1af077db5be6dc7894e452312b9", "93a38a6289a0d897e4cef8dd2453c0c2f178a68d", "79de735573c9db13015fd5c4ea95bf38740fd040", "1e142eac3aa8ca4676bc62ed124183094499c130", "45f118cf5d604baf77842b6439c10e5a5b72c896", "5d5c51d99a806f995c7df0d9ff42cf2514022c6a", "010526c911d2f797e3788b89f6f7a379ca49556a", "22df7b530cfd1239170e2110d57aacd379970e18"]
+          notes = "### Addresses and local conditions\n\n- Try **Deep search** after a house-number search. Check the mapped entrance or house, confirm an estimated pin, or move it yourself. At zoom 17 and above, mapped numbers can appear on the map. In **Smart search**, opt in to saving individual confirmed pins on this phone.\n- Tap the map strip to inspect **Live information**. Check MET Malaysia forecasts and warnings, nearby JPS station alerts, district flood bulletins and the limited LATAR Class 1 rate table. Times use Malaysia time. A high water level alone cannot establish whether a road is flooded.\n- Square navigation controls share space with up to three prioritised alerts and a count for more. Tap for details. Map-based restrictions and construction indicators depend on route geometry and road data. Directions and spoken manoeuvres keep priority.\n- Use **Navigation alerts** to choose reminders. Use **Live information** to control foreground refresh and the map strip. Cached, unavailable and built-in data are labelled.\n\n### Testing\n\nAll 29 local checks passed, including public data samples and simulated offline recovery. Android device and road testing are pending.\n\n### Installation\n\nInstall **LaluanMY-v0.9.3-alpha.1-build36.apk** on Android 8.0 or later. Keep the existing installation to retain your data. The app checks for later updates from Build 31 onward.\n\nSHA-256\n\n    6108faae58988aaf8b6b469a2c89378a624ad7b0bb61c59304ca2e11615a72cf"
+
+          def api(endpoint, method="GET", data=None):
+              args = ["gh","api",base+endpoint,"-X",method]
+              if data is not None:
+                  args.extend(["--input","-"])
+              return json.loads(subprocess.check_output(args, input=json.dumps(data).encode() if data else None))
+
+          def validate(asset_info):
+              assert asset_info["state"] == "uploaded" and asset_info["name"] == asset
+              assert asset_info["size"] == 40550421 and asset_info["digest"] == "sha256:" + digest
+
+          def sha(data):
+              return hashlib.sha256(data).hexdigest()
+
+          assert api("git/commits/"+source)["tree"]["sha"] == "be057a3ac0d772c0d6ddd3f04bab69260e6d9afd"
+          assert api("git/ref/heads/release-source/build-36")["object"]["sha"] == source
+          assert api("git/ref/heads/main")["object"]["sha"] == source
+          assert not any(r["tag_name"]==tag for r in api("releases?per_page=100"))
+          assert not api("git/matching-refs/tags/"+tag)
+          print("Source verified. Reading signed Build 35 and the binary patch.", flush=True)
+          subprocess.run(["gh","release","download","v0.9.2-alpha.3","-R",repo,"-p","LaluanMY-v0.9.2-alpha.3-build35.apk","-O","previous.apk"],check=True)
+          old = pathlib.Path("previous.apk").read_bytes()
+          assert sha(old)=="df85d7a7d84250f4dff5b89a60826e918bf42f96af8e3afaf1b3ff481cf8dde2"
+          patch = b"".join(base64.b64decode(api("git/blobs/"+p)["content"]) for p in parts)
+          assert sha(patch)=="4bb1578df7be6ce661c0dcd8f8ffb1f535e3a201b9a682a01b11f248d086ccad"
+          plan,changed = patch.split(b"\n",1)
+          apk = b"".join((old,changed)[i][offset:offset+n] for i,offset,n in json.loads(plan))
+          assert len(apk)==40550421 and sha(apk)==digest
+          pathlib.Path(asset).write_bytes(apk)
+          tools = sorted(pathlib.Path(__import__("os").environ["ANDROID_HOME"],"build-tools").glob("*/apksigner"))
+          def signer(file):
+              output = subprocess.check_output([tools[-1],"verify","--print-certs",file],text=True)
+              return [line for line in output.splitlines() if "certificate SHA-256 digest:" in line]
+          previous = signer("previous.apk")
+          assert len(previous)==1 and signer(asset)==previous
+          print("APK matches Build 36 and has the Build 35 signer. Preparing draft.", flush=True)
+          release = api("releases","POST",dict(tag_name=tag,target_commitish=source,name="Laluan MY v0.9.3-alpha.1 (Build 36)",draft=True,prerelease=True,make_latest="false",body=notes))
+          endpoint = "releases/" + str(release["id"])
+          assert release["draft"] and not release["assets"]
+          subprocess.run(["gh","release","upload",tag,asset,"-R",repo],check=True)
+          draft = api(endpoint)
+          assert draft["draft"] and draft["tag_name"]==tag and draft["target_commitish"]==source and draft["prerelease"]
+          assert len(draft["assets"])==1
+          validate(draft["assets"][0])
+          published = api(endpoint,"PATCH",dict(draft=False,prerelease=True,make_latest="false"))
+          assert published["published_at"] and not published["draft"] and published["prerelease"]
+          validate(published["assets"][0])
+          print(published["html_url"])
