@@ -8,7 +8,9 @@ A personal, non-profit, open-source Android navigation companion for Malaysia. C
 
 This is an early test release. Device and road testing for Build 33 are still pending. Check the route before departure and follow road signs. ETAs exclude live traffic. Mapped signals do not show live light phases.
 
-> This guide covers the published APK. The code on `main` is still Build 28. Use the [Build 33 source](https://github.com/ymhomer/laluan-my/tree/v0.9.2-alpha.1) and [changelog](https://github.com/ymhomer/laluan-my/blob/v0.9.2-alpha.1/CHANGELOG.md) for this release.
+[Changelog](CHANGELOG.md) · [Device test plan](DEVICE-TESTS.md) · [Build 33 source](https://github.com/ymhomer/laluan-my/tree/v0.9.2-alpha.1)
+
+> The guide and test plan cover the published Build 33 APK. The source on `main` still builds version 0.9.0 Alpha 6 (Build 28). To reproduce Build 33, use the [tagged project metadata](https://github.com/ymhomer/laluan-my/blob/v0.9.2-alpha.1/PROJECT.json) and [build instructions below](#build-from-source).
 
 ## What's new in Build 33
 
@@ -74,7 +76,7 @@ cd laluan-my
 
 On Windows, use `gradlew.bat` in place of `./gradlew`. The debug APK appears at `app/build/outputs/apk/debug/app-debug.apk` and uses your local debug signing key. Use the signed release APK for in-place updates.
 
-Run `./gradlew :app:assembleRelease :app:lintRelease` and `python3 tests/check_guidance.py` from the tagged checkout. See the [device test plan](https://github.com/ymhomer/laluan-my/blob/v0.9.2-alpha.1/DEVICE-TESTS.md) and [release instructions](https://github.com/ymhomer/laluan-my/blob/v0.9.2-alpha.1/README.md#publishing-an-update). Contributions are welcome.
+Run `./gradlew :app:assembleRelease :app:lintRelease` and `python3 tests/check_guidance.py` from the tagged checkout. See the [device test plan](DEVICE-TESTS.md) and [release instructions](https://github.com/ymhomer/laluan-my/blob/v0.9.2-alpha.1/README.md#publishing-an-update). Contributions are welcome.
 
 ## Technology and services
 
