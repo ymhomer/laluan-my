@@ -8,7 +8,7 @@ class JSONObject(private val o:Map<*,*>){
     constructor(raw:String):this(JsonSlurper().parseText(raw) as Map<*,*>)
     fun optJSONObject(key:String)=(o[key] as? Map<*,*>)?.let(::JSONObject)
     fun optJSONArray(key:String)=(o[key] as? List<*>)?.let(::JSONArray)
-    fun optDouble(key:String)=(o[key] as? Number)?.toDouble()?:Double.NaN
+    fun optDouble(key:String)=o[key]?.toString()?.toDoubleOrNull()?:Double.NaN
     fun optLong(key:String)=(o[key] as? Number)?.toLong()?:0L
     fun optString(key:String)=o[key]?.toString()?:""
     fun keys()=o.keys.map{it.toString()}.iterator()

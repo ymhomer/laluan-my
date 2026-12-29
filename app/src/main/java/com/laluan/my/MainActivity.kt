@@ -241,7 +241,7 @@ class MainActivity : ComponentActivity() {
         map.showArrival(mark)
         if(mark==null)resetParkingSearch()
         undoPlan=null
-        if(mark!=null){originalDestination=selected;fuelHint=null;roadNotice=null}
+        if(mark!=null){originalDestination=selected;fuelHint=null;roadNotice=null;roadAlerts=emptyList()}
         else originalDestination=null
     }
 
@@ -776,12 +776,19 @@ class MainActivity : ComponentActivity() {
         showMode("Navigation");if(focusInput){clearSearchFocus=0;searchFocusRequest++}else searchFocusRequest=0
     }
     private fun beginPin(place:Place,returnMode:String="Navigation"){
-        cancelCountdown();hideKeyboard();searchFocused=false;searchGeneration++;searchBusy=false;pinNearbyGeneration++;pinNearbyOpen=false;pinNearby=emptyList();pinNearbyQuery="";pinNearbyStatus="";pinPartial=score(searchDraft,place)==3;pinPlace=place;pinReturn=returnMode
+        cancelCountdown();hideKeyboard();searchFocused=false;searchGeneration++;searchBusy=false;pinNearbyGeneration++;pinNearbyOpen=false;pinNearby=emptyList();pinNearbyQuery="";pinNearbyStatus="";pinPartial=score(searchDraft,place)==3;pinPlace=place;
+        rememberThis=false
+        pinAddress=searchDraft.trim().takeIf{returnMode=="Navigation" && PlaceSearch.address(it)?.house!=null && place.kind!="Parked" && favoriteEdit==null && (score(it,place)!=null || place.kind=="User confirmed")}
+        pinReturn=returnMode
         showMode("AdjustPin");place.point?.let{map.focus(it,if(place.kind=="Road"||place.kind=="Area")15 else 17)}
     }
     private fun confirmPin(){
         val place=pinPlace?:return
-        val adjusted=place.copy(point=map.currentPoint())
+        val target=map.currentPoint()
+        val saved=pinAddress?.takeIf{rememberThis && option("rememberAddress",false)}
+        if(saved!=null)rememberPin(saved,target)
+        val adjusted=if(saved!=null)manualAddress(saved)?:place.copy(point=target) else place.copy(point=target)
+        pinAddress=null;rememberThis=false
         pinPlace=null;pinNearbyOpen=false;pinNearbyGeneration++
         if(place.kind=="Parked"){
             parked?.let{storeParking(it.copy(point=map.currentPoint(),approximate=false))}
@@ -992,6 +999,116 @@ class MainActivity : ComponentActivity() {
         if(parts.size==2 && parts[0]!=null && parts[1]!=null && abs(parts[0]!!)<=85 && abs(parts[1]!!)<=180)return Place("Custom coordinates",GeoPoint(parts[0]!!,parts[1]!!),"Lat / lon","Coordinates")
         return null
     }
+    private var rememberThis by mutableStateOf(false)
+    private var pinAddress:String?=null
+    private var addressRevision by mutableIntStateOf(0)
+    private val labelsWorker=Executors.newSingleThreadExecutor()
+    private var labelEpoch=0
+    private var labelAt=0L
+    private var labelCentre:GeoPoint?=null
+    private val streetCache=mutableMapOf<String,List<Place>>()
+
+    private fun manualAddress(term:String):Place?{
+        val address=PlaceSearch.address(term)?:return null
+        if(!option("rememberAddress",false) || address.house==null)return null
+        val data=settings.getString("door:"+PlaceSearch.key(address),null)?:return null
+        return runCatching{
+            val obj=JSONObject(data)
+            val p=GeoPoint(obj.getDouble("lat"),obj.getDouble("lon"))
+            if(!p.valid)return null
+            Place(term,p,"","User confirmed",address.house,address.postcode.orEmpty(),source="Device")
+        }.getOrNull()
+    }
+
+    private fun rememberPin(term:String,point:GeoPoint){
+        val address=PlaceSearch.address(term)?:return
+        if(address.house==null || !option("rememberAddress",false) || !point.valid)return
+        val key="door:"+PlaceSearch.key(address)
+        val keys=settings.all.filterKeys{it.startsWith("door:")}
+        settings.edit{
+            if(key !in keys && keys.size>=100)keys.keys.firstOrNull()?.let{remove(it)}
+            putString(key,JSONObject().put("lat",point.lat).put("lon",point.lon).toString())
+        }
+        addressRevision++
+    }
+    private fun clearDoors(){
+        val keys=settings.all.keys.filter{it.startsWith("door:")}
+        settings.edit{keys.forEach{remove(it)}}
+        rememberThis=false
+        addressRevision++
+    }
+
+    private fun doorsAt(p:GeoPoint,radius:Int):List<Door>{
+        val area="(around:$radius,"+number(p.lat,5)+","+number(p.lon,5)+")"
+        val data=fetchOverpass("[out:json][timeout:10];nwr[\"addr:housenumber\"]$area;out center 650;")
+        return mappedDoors(data.getJSONArray("elements"))
+    }
+
+    private fun updateDoorLabels(centre:GeoPoint,zoom:Int){
+        if(isDestroyed || labelsWorker.isShutdown)return
+        if(!option("houseNumbers") || zoom<17 || !screenResumed || currentMode !in listOf("Map","AdjustPin","Guidance","RoutePreview")){
+            labelEpoch++
+            labelCentre=null
+            map.numbers(emptyList())
+            return
+        }
+        if(guidance && (currentRemainingKm>.35 || !guidanceFollow))return
+        val now=SystemClock.elapsedRealtime()
+        if(labelCentre?.let{distance(centre,it)<.12}==true && now-labelAt<300000L)return
+        if(labelAt!=0L && now-labelAt<8000L)return
+        val ticket=++labelEpoch
+        labelAt=now
+        labelCentre=centre
+        labelsWorker.execute{
+            val found=runCatching{doorsAt(centre,245)}.getOrDefault(emptyList())
+            handler.post{
+                if(!isDestroyed && screenResumed && ticket==labelEpoch && option("houseNumbers") && map.zoom>=17)
+                    map.numbers(found.take(400))
+            }
+        }
+    }
+
+    // A second street index is consulted only after the user's explicit deep-search tap.
+    // Never forward a door number, GPS fix or a full query to the public street lookup.
+    private fun secondaryStreets(a:PlaceSearch.Address):List<Place>{
+        val term=listOfNotNull(a.street,a.postcode,a.city,a.state).joinToString(", ")
+        streetCache[term]?.let{return it}
+        waitSearchRate()
+        val url="https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=my&limit=5&q="+URLEncoder.encode(term,"UTF-8")
+        val array=JSONArray(fetch(url))
+        val list=(0 until array.length()).mapNotNull{i->
+            val obj=array.getJSONObject(i)
+            if(obj.optString("category")!="highway")return@mapNotNull null
+            val p=GeoPoint(obj.optDouble("lat"),obj.optDouble("lon"))
+            if(!p.valid || PlaceSearch.normalizedQuery(obj.optString("name"))!=a.street)return@mapNotNull null
+            Place(obj.optString("name"),p,obj.optString("display_name"),"Road",source="OSM · Nominatim")
+        }
+        if(streetCache.size>=40)streetCache.clear()
+        streetCache[term]=list
+        return list
+    }
+
+    private fun deeper(term:String,a:PlaceSearch.Address,base:List<Place>,reference:GeoPoint?,epoch:Int):List<Place>{
+        val house=a.house?:return base
+        val roads=base.filter{it.kind=="Road" && score(term,it)==3}
+        val alternatives=if(roads.isEmpty() && option("streetLookup"))runCatching{secondaryStreets(a)}.getOrDefault(emptyList()) else emptyList()
+        val candidate=(roads+alternatives).filter{it.point!=null && score(term,it)==3}.sortedBy{road->
+            reference?.let{distance(it,road.point!!)}?:0.0
+        }.firstOrNull()?:return base
+        if(epoch!=searchGeneration)return base
+        val doors=runCatching{doorsAt(candidate.point!!,900)}.getOrDefault(emptyList())
+            .filter{PlaceSearch.normalizedQuery(it.street)==a.street && (a.postcode==null || a.postcode==it.postcode)}
+        val matches=doors.filter{it.number.equals(house,true)}
+        val results=if(matches.isNotEmpty())matches else listOfNotNull(if(option("estimateAddress") && house.toIntOrNull()?.toString()==house)
+            estimateDoor(house.toInt(),doors) else null)
+        return results.map{door->
+            Place(door.number+", "+door.street,door.point,door.area,
+                if(door.estimated)"Estimated address" else if(door.entry)"Mapped entrance" else "Exact address",
+                door.number,door.postcode,source="OpenStreetMap")
+        }+base+alternatives
+    }
+
+
     private fun searchBias():String{
         val point=gpsLocation?.takeIf{availablePlanningLocation()}?:return ""
         return "&lat=${number(point.lat,2)}&lon=${number(point.lon,2)}&zoom=11&location_bias_scale=0.75"
@@ -1616,10 +1733,6 @@ class MainActivity : ComponentActivity() {
                 SmartSwitch("adaptiveVoice",tr("Speed-based prompts"))
                 SmartSwitch("restartVoice",tr("Remind me after a stop"))
                 SmartSwitch("junctionAlert",tr("Junction warnings"))
-                SmartSwitch("speedSigns",tr("Road speed limits"))
-                SmartSwitch("mappedCameras",tr("Mapped camera reminders"))
-                SmartSwitch("restAhead",tr("Rest areas ahead"))
-                SmartSwitch("rainWarnings",tr("District weather warnings"),false)
                 SmartSwitch("learnTurns",tr("Learn repeated detours on this phone"),false)
                 TextButton(onClick={
                     settings.edit{remove("turnSeen");remove("turnRepeated")}
@@ -1703,6 +1816,10 @@ class MainActivity : ComponentActivity() {
         val enabled=remember(preferenceRevision){option(key,default)}
         ToggleRow(label,enabled){
             setOption(key,it)
+            if(key=="houseNumbers"){
+                labelEpoch++;labelCentre=null;labelAt=0
+                if(!it)map.numbers(emptyList()) else updateDoorLabels(map.center,map.zoom)
+            }
             if(key=="learnParking" && !it)clearEntries()
             if(key=="parkingPins" && !it)resetParkingSearch()
             if(key=="rememberCar" && !it){
@@ -1969,7 +2086,7 @@ class MainActivity : ComponentActivity() {
         try{cm.registerDefaultNetworkCallback(callback);activeNetwork=callback}catch(_:Exception){}
 
         map.onPointSelected={point->if(pickingPoint){pickingPoint=false;proposedPlace=Place("Selected map point",point)}else if(currentMode=="Map" && arrivalSummary==null && !historyOpen)beginPin(Place("Selected map point",point),"Map")}
-        map.onViewportIdle={_,_->}
+        map.onViewportIdle=::updateDoorLabels
         map.onInteraction={cancelCountdown();if(guidance){leaveFollow()}}
         language=getPreferences(MODE_PRIVATE).getString("language","system")?:"system"
         voiceLanguage=getPreferences(MODE_PRIVATE).getString("voiceLanguage","system")?:"system"
@@ -2126,7 +2243,8 @@ class MainActivity : ComponentActivity() {
 
     private fun searchMatches():List<Pair<Place,Int>>{
         val query=searchDraft.trim()
-        val custom=listOfNotNull(directPlace(query))
+        addressRevision
+        val custom=listOfNotNull(manualAddress(query),directPlace(query))
         val local=(listOfNotNull(home,work)+favorites+recent+places).filter{query.isBlank()||score(query,it)!=null}
         val remote=if(query==searchQuery)searchResults else emptyList()
         val centre=gpsLocation?.takeIf{availablePlanningLocation()}
@@ -2134,7 +2252,7 @@ class MainActivity : ComponentActivity() {
         val localFirst=address==null && PlaceSearch.postcode(query)==null && !query.contains(',') && centre!=null
         return (custom+local+remote).distinctBy(::placeKey)
             .mapNotNull{p->(if(p in custom||p.kind in listOf("Plus Code","Shared location")||query.isBlank())0 else score(query,p))?.let{p to it}}
-            .sortedWith(compareBy<Pair<Place,Int>>{if(localFirst && it.second<=1)0 else it.second}
+            .sortedWith(compareBy<Pair<Place,Int>>{when{it.first.kind=="User confirmed"->-2;it.first.kind=="Mapped entrance"->-1;it.first.kind=="Estimated address"->2;localFirst && it.second<=1->0;else->it.second}}
                 .thenBy{if(centre!=null)it.first.point?.let{p->distance(centre,p)}?:Double.MAX_VALUE else 0.0}
                 .thenBy{it.second})
     }
@@ -2142,6 +2260,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     @OptIn(ExperimentalLayoutApi::class)
     private fun Screen(){
+        LiveEffects()
         var lost by remember{mutableStateOf(false)}
         val weak=navAlert==NavAlert.GPS_LOST || navAlert==NavAlert.GPS_WEAK
         LaunchedEffect(guidance,weak){
@@ -2266,6 +2385,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                        if(homeVisible && quickPanel==null && androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp>=420)LiveStrip()
                         Box(Modifier.fillMaxWidth().weight(1f)){
                             if(homeVisible && quickPanel==null)HomeOverlay()
                             when(mode){
@@ -2415,6 +2535,13 @@ class MainActivity : ComponentActivity() {
         size:androidx.compose.ui.unit.Dp=48.dp,
         content:@Composable ()->Unit
     ){
+        if(guidance){
+            Surface(onClick=action,modifier=Modifier.size(size),shape=RoundedCornerShape(13.dp),shadowElevation=3.dp,
+                color=MaterialTheme.colorScheme.surface,contentColor=MaterialTheme.colorScheme.primary){
+                Box(contentAlignment=Alignment.Center){content()}
+            }
+            return
+        }
         FilledTonalIconButton(onClick=action,modifier=Modifier.size(size),shapes=IconButtonDefaults.shapes(),
             colors=IconButtonDefaults.filledTonalIconButtonColors(containerColor=MaterialTheme.colorScheme.surface,contentColor=MaterialTheme.colorScheme.primary),
             content=content)
@@ -2530,7 +2657,14 @@ class MainActivity : ComponentActivity() {
             Column(Modifier.heightIn(max=cardMaxHeight).verticalScroll(rememberScrollState()).padding(12.dp)){
                 Text(place.name,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
                 if(place.detail.isNotBlank())Text(place.detail,style=MaterialTheme.typography.bodyMedium,maxLines=3)
-                if(place.kind=="Parked")Text(tr("Adjust pin"))
+                if(pinAddress!=null && option("rememberAddress",false)){
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Checkbox(rememberThis,{rememberThis=it})
+                        Text(tr("Remember this address")+" · "+pinAddress.orEmpty(),maxLines=2,overflow=TextOverflow.Ellipsis)
+                    }
+                }
+                if(place.kind=="Estimated address")Text(tr("Estimated address")+" · "+tr("Adjust pin"),color=MaterialTheme.colorScheme.error)
+                else if(place.kind=="Parked")Text(tr("Adjust pin"))
                 else if(pinPartial)Text("Exact address not found · verify destination on map",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelMedium)
                 else if(place.kind=="Road"||place.kind=="Area")Text("Approximate road or area location · position the pin at your destination",color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
                 else Text(listOf(place.kind,"Move map to adjust pin").filter{it.isNotBlank()}.joinToString(" · "),style=MaterialTheme.typography.labelMedium)
@@ -2686,7 +2820,7 @@ class MainActivity : ComponentActivity() {
         }
         if(navAlert==NavAlert.NETWORK || navAlert==NavAlert.OFF_ROUTE)
             MapControl({requestGuidanceRoute()},size){Icon(Icons.Default.Refresh,tr("Retry"))}
-        Surface(shape=RoundedCornerShape(50),color=MaterialTheme.colorScheme.surface,shadowElevation=3.dp){
+        Surface(shape=RoundedCornerShape(13.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=3.dp){
             Box(Modifier.size(size).combinedClickable(onClick={panel("Navigation audio",false)},onLongClick={toggleVoice()},
                 onLongClickLabel=tr("Toggle mute")),contentAlignment=Alignment.Center){
                 if(voiceMode==GuidanceMode.ALERTS && effects && cueVolume>0f && cueSettings.values.any{it})Icon(Icons.Default.Notifications,tr("Alerts only"))
@@ -2892,7 +3026,7 @@ class MainActivity : ComponentActivity() {
                 }
                 return@BoxWithConstraints
             }
-            val verticalRail=maxHeight>=300.dp
+            val railHeight=maxHeight-16.dp
             val density=LocalDensity.current
             val margin=with(density){8.dp.roundToPx()}
             val topMargin=margin
@@ -2907,10 +3041,7 @@ class MainActivity : ComponentActivity() {
                 val topCardLimit=(maxHeight-24.dp-controlsHeight).coerceAtLeast(48.dp)
                 Box(Modifier.align(Alignment.TopStart).padding(top=8.dp,start=12.dp).width(panelWidth).heightIn(max=topCardLimit).verticalScroll(rememberScrollState()).onSizeChanged{size->map.setDrivingInsets(top=topMargin,bottom=margin,left=size.width+margin*2)}){GuidanceStack(true)}
                 Surface(Modifier.align(Alignment.BottomStart).padding(start=12.dp,bottom=8.dp).width(panelWidth).onSizeChanged{size->controlsHeight=with(density){size.height.toDp()}},shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=4.dp){TripControls(true,true)}
-                Column(Modifier.align(Alignment.TopEnd).padding(top=8.dp,end=12.dp),horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(5.dp)){
-                    QuickMenuPill()
-                    if(!quickMenu){if(verticalRail)GuidanceButtons()else Row(horizontalArrangement=Arrangement.spacedBy(3.dp)){GuidanceButtons()}}
-                }
+                Box(Modifier.align(Alignment.TopEnd).padding(top=8.dp,end=12.dp)){DriveRail(railHeight,true)}
                 Surface(Modifier.align(Alignment.BottomStart).padding(start=panelWidth+18.dp,bottom=12.dp),shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=3.dp){Box(Modifier.padding(horizontal=14.dp,vertical=5.dp)){SpeedReadout()}}
             }else{
                 Box(Modifier.align(Alignment.TopCenter).padding(top=8.dp,start=12.dp,end=12.dp).fillMaxWidth().heightIn(max=(maxHeight-controlsHeight-80.dp).coerceAtLeast(52.dp)).onSizeChanged{size->guidanceHeight=with(density){size.height.toDp()};map.setDrivingInsets(top=size.height+topMargin,left=0)}.verticalScroll(rememberScrollState())){GuidanceStack(compact || minimal)}
@@ -2920,9 +3051,7 @@ class MainActivity : ComponentActivity() {
                     if(showFuel && !quickMenu && space>=158.dp)fuelHint?.let{
                         FuelBadge(it,Modifier.align(if(leftHand)Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal=10.dp))
                     }
-                    if(compact || space<214.dp)
-                        Row(Modifier.align(edge).padding(horizontal=8.dp),horizontalArrangement=Arrangement.spacedBy(3.dp),verticalAlignment=Alignment.CenterVertically){QuickMenuPill();if(!quickMenu)GuidanceButtons()}
-                    else Column(Modifier.align(edge).padding(horizontal=8.dp),horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(6.dp)){QuickMenuPill();GuidanceButtons()}
+                    Box(Modifier.align(edge).padding(horizontal=8.dp)){DriveRail(space,false)}
                 }
                 Surface(Modifier.align(Alignment.BottomCenter).padding(horizontal=12.dp,vertical=8.dp).fillMaxWidth().onSizeChanged{size->controlsHeight=with(density){size.height.toDp()};map.setDrivingInsets(bottom=size.height+margin)},shape=RoundedCornerShape(27.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=4.dp){TripControls(compact,false)}
             }
@@ -3197,7 +3326,7 @@ class MainActivity : ComponentActivity() {
             if(searchDraft.isNotBlank() && selected==null && directPlace(searchDraft)==null){
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
                     Text(tr(if(availablePlanningLocation())"Nearby first" else "Best match"),style=MaterialTheme.typography.labelMedium)
-                    if(PlaceSearch.address(searchDraft)!=null)TextButton(onClick={focus.clearFocus();keyboard?.hide();searchPlaces(searchDraft,detailed=true,force=true)},enabled=!searchBusy){Text(tr("Exact address"))}
+                    if(PlaceSearch.address(searchDraft)?.house!=null && option("deepAddress"))TextButton(onClick={focus.clearFocus();keyboard?.hide();searchPlaces(searchDraft,detailed=true,force=true)},enabled=!searchBusy){Text(tr("Deep search"))}
                 }
             }
             if(searchBusy||routeBusy)LinearWavyProgressIndicator(Modifier.fillMaxWidth())
@@ -3247,12 +3376,19 @@ class MainActivity : ComponentActivity() {
                     ListItem(headlineContent={Text(place.name,fontWeight=FontWeight.SemiBold)},supportingContent={Column{
                         if(place.detail.isNotBlank())Text(place.detail,maxLines=2,overflow=TextOverflow.Ellipsis)
                         Row(verticalAlignment=Alignment.CenterVertically){
-                            Text(place.kind.ifBlank{"Saved place"},style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.primary)
+                            val grade=when{
+                                match==3->"Street only"
+                                place.kind=="Building"->"Building match"
+                                place.house.isNotBlank() && place.kind=="Address"->"Exact address"
+                                else->place.kind.ifBlank{"Saved place"}
+                            }
+                            Text(tr(grade),style=MaterialTheme.typography.labelSmall,color=if(grade=="Estimated address")MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
                             gpsLocation?.takeIf{availablePlanningLocation()}?.let{origin->place.point?.let{p->Text(" · ${number(distance(origin,p),1)} km straight-line",style=MaterialTheme.typography.labelSmall)}}
                         }
+                        if(place.source.isNotBlank())Text(place.source,style=MaterialTheme.typography.labelSmall)
                         if(match==2)Text("Similar spelling · confirm destination",color=MaterialTheme.colorScheme.error)
                         if(match==3)Text("Exact address not found · road location",color=MaterialTheme.colorScheme.error)
-                    }},leadingContent={Icon(Icons.Default.Place,null,tint=MaterialTheme.colorScheme.primary)},trailingContent={if(place.point!=null && assignPlace==null){if(match>=2 || place.kind=="Road" || place.kind=="Area")IconButton(onClick={focus.clearFocus();keyboard?.hide();beginPin(place)}){Icon(Icons.Default.Place,"Confirm position")}else IconButton(onClick={favorite(place)}){Icon(if(favorites.any{samePlace(it,place)})Icons.Default.Star else Icons.Default.Add,"Favorite")}}},
+                    }},leadingContent={Icon(Icons.Default.Place,null,tint=MaterialTheme.colorScheme.primary)},trailingContent={if(place.point!=null && assignPlace==null){if(match>=2 || place.kind=="Estimated address" || place.kind=="Road" || place.kind=="Area")IconButton(onClick={focus.clearFocus();keyboard?.hide();beginPin(place)}){Icon(Icons.Default.Place,"Confirm position")}else IconButton(onClick={favorite(place)}){Icon(if(favorites.any{samePlace(it,place)})Icons.Default.Star else Icons.Default.Add,"Favorite")}}},
                     modifier=Modifier.clickable{focus.clearFocus();keyboard?.hide();beginPin(place)})
                     HorizontalDivider()
                 }
@@ -3306,6 +3442,9 @@ class MainActivity : ComponentActivity() {
         Page{
             SectionTitle(tr("Navigation"))
             ActionGroup{
+                ActionRow(Icons.Default.Search,tr("Smart search")){panel("Smart search")}
+                ActionRow(Icons.Default.Info,tr("Live information")){panel("Live information")}
+                ActionRow(Icons.Default.Notifications,tr("Navigation alerts")){panel("Navigation alerts")}
                 ActionRow(Icons.Default.Settings,tr("Smart guidance")){panel("Smart guidance")}
                 ActionRow(Icons.Default.Home,tr("Smart commute")){panel("Smart commute")}
                 ActionRow(Icons.Default.Place,tr("Last parking"),parked?.note.orEmpty()){panel("Last parking")}
@@ -3341,6 +3480,7 @@ class MainActivity : ComponentActivity() {
         Page{
             when(page){
                 "Smart guidance","Smart commute","Last parking"->SmartSettings(page)
+                "Smart search","Live information","Navigation alerts"->LiveSettings(page)
                 "Sound effects"->{
                     ToggleRow(tr("Sound effects"),effects){effects=it;pref("effects",it);if(!it)cues.stop()}
                     Text(tr("Effects volume")+" · "+(cueVolume*100).roundToInt()+"%")
@@ -3855,8 +3995,8 @@ class MainActivity : ComponentActivity() {
             item{SourceCard("JKR",tr("Road closures"),"MyGovernment"){productLink("https://www.malaysia.gov.my/my/digital-services/semakan-maklumat-bencana-jalan-raya")}}
             item{
                 TextButton(onClick={loadWeather()}){Text("MET Malaysia · "+tr("Weather warnings"))}
-                if(weatherStatus.isNotBlank())Text(weatherStatus)
-                else if(lastWeatherAt>0 && activeWeather().isEmpty())Text(tr("No active warnings returned"))
+                Text(feedTime(Feed.WARNINGS))
+                if(fresh(Feed.WARNINGS) && activeWeather().isEmpty())Text(tr("No active warnings returned"))
             }
             items(warnings.size){i->warnings.getOrNull(i)?.let{
                 Text(it.title+" · "+it.until.toString().replace("T"," "),fontWeight=FontWeight.Bold)
@@ -3941,8 +4081,12 @@ class MainActivity : ComponentActivity() {
         }
         val reference=gpsLocation?.takeIf{availablePlanningLocation()}
         val addressQuery=PlaceSearch.address(term)
+        val biasAddress=addressQuery!=null && addressQuery.city==null && addressQuery.postcode==null && addressQuery.state==null && addressQuery.district==null
+        if(!detailed && manualAddress(term)!=null){
+            searchGeneration++;searchResults=emptyList();searchStatus=tr("User confirmed");searchBusy=false;return
+        }
         val localSearch=reference!=null && addressQuery==null && PlaceSearch.postcode(term)==null && !term.contains(',')
-        val bias=if(localSearch)searchBias() else ""
+        val bias=if(localSearch || biasAddress)searchBias() else ""
         val bounds=if(localSearch) {
             checkNotNull(reference)
             val lat=reference.lat
@@ -3977,15 +4121,16 @@ class MainActivity : ComponentActivity() {
                     if(generation!=searchGeneration)return@execute
                     val address=addressQuery
                     if(address!=null){
-                        val params=listOfNotNull("street" to address.street,address.house?.let{"housenumber" to it},address.postcode?.let{"postcode" to it},address.city?.let{"city" to it}).joinToString("&"){(k,v)->"$k=${URLEncoder.encode(v,"UTF-8")}"}
+                        val params=listOfNotNull("street" to address.street,address.house?.let{"housenumber" to it},address.postcode?.let{"postcode" to it},address.city?.let{"city" to it},address.state?.let{"state" to it},address.district?.let{"district" to it}).joinToString("&"){(k,v)->"$k=${URLEncoder.encode(v,"UTF-8")}"}
                         val base=updates.config.photon.trimEnd('/').removeSuffix("/api")
                         val precise=try{parsePhoton(JSONObject(fetch("$base/structured?$params&countrycode=MY&limit=30$bias")))}catch(_:Exception){emptyList()}
-                        if(precise.any{score(term,it)?.let{rank->rank<3}==true})precise
+                        val initial=if(precise.any{score(term,it)?.let{rank->rank<3}==true})precise
                         else{
                             waitSearchRate();if(generation!=searchGeneration)return@execute
-                            val roadQuery=listOfNotNull(address.street,address.postcode,address.city).joinToString(" ")
-                            (precise+fetchPhoton(roadQuery,bias)).distinctBy(::placeKey)
+                            val roadQuery=listOfNotNull(address.street,address.district,address.postcode,address.city,address.state).joinToString(" ")
+                            (precise+runCatching{fetchPhoton(roadQuery,bias)}.getOrDefault(emptyList())).distinctBy(::placeKey)
                         }
+                        if(detailed && option("deepAddress"))deeper(term,address,initial,reference,generation) else initial
                     }else{
                         val normalized=PlaceSearch.normalizedQuery(term)
                         val nearby=if(bounds.isNotEmpty())runCatching{fetchPhoton(normalized,bias+bounds)}.getOrDefault(emptyList()) else emptyList()
@@ -4165,6 +4310,230 @@ class MainActivity : ComponentActivity() {
         throw failure?:IllegalStateException("Overpass unavailable")
     }
 
+    private val live by lazy{LiveRepository(this)}
+    private var roadAlerts by mutableStateOf<List<RoadNotice>>(emptyList())
+    private var conditions by mutableStateOf(LocalConditions())
+    private var liveClock by mutableLongStateOf(0L)
+    private fun enabledFeeds()=buildSet{
+        if(option("forecast"))add(Feed.FORECAST)
+        if(option("rainWarnings"))add(Feed.WARNINGS)
+        if(option("waterLevels") || option("forecast") || option("rainWarnings") || option("floodAlerts"))add(Feed.WATER)
+        if(option("floodAlerts"))add(Feed.FLOOD)
+        if(option("rates"))add(Feed.TOLLS)
+    }
+    private fun fresh(feed:Feed)=live.states[feed]?.fresh(feed,liveClock)==true
+    private fun refreshLive(){
+        liveClock=System.currentTimeMillis()
+        live.refresh(enabledFeeds(),true,uiLanguage()=="ms",true)
+    }
+
+    @Composable private fun LiveEffects(){
+        LaunchedEffect(screenResumed,preferenceRevision){
+            while(screenResumed){
+                liveClock=System.currentTimeMillis()
+                live.refresh(enabledFeeds(),option("autoLive"),uiLanguage()=="ms")
+                kotlinx.coroutines.delay(30000)
+            }
+        }
+        val cell=gpsLocation?.let{(it.lat*100).roundToInt() to (it.lon*100).roundToInt()}
+        LaunchedEffect(screenResumed,cell,liveClock,live.states.toMap(),preferenceRevision,selected?.point,routeDurationSeconds,guidance){
+            if(!screenResumed)return@LaunchedEffect
+            val now=malaysiaTime()
+            val points=mutableListOf<Triple<String,GeoPoint,java.time.LocalDateTime>>()
+            gpsLocation?.takeIf{availablePlanningLocation()}?.let{points.add(Triple("Current location",it,now))}
+            val duration=if(guidance && currentRemainingSeconds>0)currentRemainingSeconds else routeDurationSeconds
+            if(duration>0 && arrivalMark==null){
+                tracker?.let{path->
+                    path.remainingPath((trackedKm+path.lengthKm)/2,0.0).firstOrNull()?.let{
+                        points.add(Triple("Along route",it,now.plusSeconds(duration.toLong()/2)))
+                    }
+                }
+                selected?.point?.let{points.add(Triple("Destination",it,now.plusSeconds(duration.toLong())))}
+            }
+            val feeds=enabledFeeds()
+            val stations=live.levels
+            val forecasts=if(Feed.FORECAST in feeds && fresh(Feed.FORECAST))live.forecast else emptyList()
+            val warnings=if(Feed.WARNINGS in feeds && fresh(Feed.WARNINGS))live.alerts else emptyList()
+            val floods=if(Feed.FLOOD in feeds && fresh(Feed.FLOOD))live.floods else emptyList()
+            val water=option("waterLevels") && fresh(Feed.WATER)
+            conditions=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){
+                localConditions(points,now,stations,forecasts,warnings,floods,water)
+            }
+        }
+    }
+
+    private fun activeTiles():List<RoadNotice>{
+        val items=mutableListOf<RoadNotice>()
+        if(guidance){
+            if(navAlert in listOf(NavAlert.GPS_WEAK,NavAlert.GPS_LOST))
+                items.add(RoadNotice(Advisory.GPS,0.0,tr(navAlert.detail)))
+            if(navAlert==NavAlert.NETWORK)items.add(RoadNotice(Advisory.NETWORK,0.0,tr(navAlert.detail)))
+            if(navAlert==NavAlert.NONE && arrivalMark==null)items.addAll(roadAlerts.filter{enabledAlert(it.type)})
+            if(arrivalMark!=null && !parkedHere && parkingList.isNotEmpty())items.add(RoadNotice(Advisory.PARKING,0.0,parkingList.size.toString()))
+        }
+        conditions.water.firstOrNull()?.let{(s,km)->items.add(RoadNotice(Advisory.WATER,km,"JPS · "+s.name+" · "+s.level))}
+        conditions.zones.forEach{zone->
+            val info=zone.district+" · "+zone.whenAt.format(shortTime)
+            if(zone.flood!=null)items.add(RoadNotice(Advisory.FLOOD,0.0,"JPS · "+info))
+            if(zone.warning!=null)items.add(RoadNotice(Advisory.WEATHER,0.0,"MET · "+info))
+            val label=zone.prediction?.let{forecastLabel(it.period(zone.whenAt.hour))}
+            if(label=="Thunderstorms" || label=="Rain forecast")items.add(RoadNotice(Advisory.RAIN,0.0,"MET · "+info+" · "+tr(label)))
+        }
+        return orderedAlerts(items)
+    }
+    private fun enabledAlert(type:Advisory)=when(type){
+        Advisory.TOLL,Advisory.PAID->option("tollAlerts")
+        Advisory.WORKS,Advisory.CLOSED->option("roadChanges")
+        Advisory.CAMERA,Advisory.RED->option("mappedCameras")
+        Advisory.SPEED,Advisory.LIMIT->option("speedSigns")
+        Advisory.REST->option("restAhead")
+        else->true
+    }
+    private fun tileLabel(item:RoadNotice)=when(item.type){
+        Advisory.WATER->"JPS"
+        Advisory.WEATHER,Advisory.RAIN->"MET"
+        Advisory.FLOOD->"JPS"
+        Advisory.PARKING->item.detail
+        Advisory.GPS->"GPS"
+        Advisory.SPEED->roadLimit?.toString().orEmpty()
+        Advisory.LIMIT->item.detail.substringBefore(" ")
+        else->if(item.distance>0)turnDistance(item.distance).replace(" ","") else ""
+    }
+    private fun openLive(){cancelCountdown();panel("Live information")}
+
+    @Composable private fun DriveRail(space:androidx.compose.ui.unit.Dp,wide:Boolean){
+        preferenceRevision
+        val alerts=activeTiles()
+        val hidden=hideTools && !toolsRevealed && guidanceFollow
+        val buttons=if(hidden || quickMenu)1 else if(navAlert==NavAlert.NETWORK || navAlert==NavAlert.OFF_ROUTE)4 else 3
+        val rows=((space.value+5)/53).toInt().coerceAtLeast(1)
+        val single=!wide && rows>=buttons+minOf(4,alerts.size)
+        val (shown,extra)=tilesFor(if(single)rows-buttons else rows,alerts)
+        @Composable fun badges(){
+            shown.forEach{item->
+                AlertTile(item.type,tileLabel(item),tr(item.type.title)+" "+item.detail){
+                    if(item.type==Advisory.PARKING)openNearby("Parking") else openLive()
+                }
+            }
+            if(extra>0)AlertTile(null,"+$extra",tr("Navigation alerts")){openLive()}
+        }
+        @Composable fun controls(){QuickMenuPill();if(!quickMenu)GuidanceButtons()}
+        val gap=Arrangement.spacedBy(5.dp)
+        if(single)Column(verticalArrangement=gap){badges();controls()}
+        else if(rows>=buttons)Row(horizontalArrangement=gap){
+            Column(verticalArrangement=gap){badges()}
+            Column(verticalArrangement=gap){controls()}
+        }else if(rows==1)Row(horizontalArrangement=gap){badges();QuickMenuPill()}
+        else Column(verticalArrangement=gap,horizontalAlignment=Alignment.End){
+            Row(horizontalArrangement=gap){controls()}
+            Row(horizontalArrangement=gap){badges()}
+        }
+    }
+    private fun feedTime(f:Feed):String{
+        val state=live.states[f]?:return "—"
+        val time=if(state.time>0)java.time.Instant.ofEpochMilli(state.time).atZone(java.time.ZoneId.of("Asia/Kuala_Lumpur")).format(shortTime) else "—"
+        return when{
+            state.busy->"…"
+            f==Feed.TOLLS && state.time==0L && live.tariffs.isNotEmpty()->tr("Built-in rates")
+            state.time==0L && state.failed->tr("Unavailable")
+            state.time>0L && !fresh(f)->tr("Outdated")+" · "+time
+            state.cached->tr("Cached")+" · "+time
+            else->time
+        }
+    }
+    @Composable private fun LiveStrip(){
+        preferenceRevision
+        if(!option("liveStrip"))return
+        val here=conditions.zones.firstOrNull{it.section=="Current location"}
+        val day=here?.prediction
+        val enabled=enabledFeeds()
+        if(enabled.isEmpty())return
+        Surface(modifier=Modifier.padding(start=12.dp,end=12.dp,bottom=4.dp).clickable{openLive()},
+            shape=RoundedCornerShape(9.dp),color=MaterialTheme.colorScheme.surface.copy(alpha=.95f),shadowElevation=1.dp){
+            Row(Modifier.padding(horizontal=7.dp,vertical=3.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                @Composable fun mark(type:Advisory,label:String){
+                    DriveGlyph(type,MaterialTheme.colorScheme.primary,Modifier.size(19.dp,16.dp))
+                    Text(label,fontSize=11.sp,lineHeight=15.sp,maxLines=1)
+                }
+                if(Feed.FORECAST in enabled || Feed.WARNINGS in enabled)
+                    mark(Advisory.RAIN,"MET "+(if(day==null)"—" else day.low.toString()+"–"+day.high+"°")+(if(here?.warning!=null)" !" else ""))
+                if(option("waterLevels") || Feed.FLOOD in enabled)
+                    mark(Advisory.WATER,"JPS "+(if(conditions.water.isNotEmpty() || here?.flood!=null)"!" else if(here!=null && fresh(Feed.WATER))"·" else "—"))
+                if(Feed.TOLLS in enabled)mark(Advisory.TOLL,if(live.tariffs.isNotEmpty())"LATAR" else "—")
+                val stamp=enabled.mapNotNull{feed->live.states[feed]?.time?.takeIf{fresh(feed) && feed!=Feed.TOLLS}}.minOrNull()
+                if(stamp!=null)Text(java.time.Instant.ofEpochMilli(stamp).atZone(java.time.ZoneId.of("Asia/Kuala_Lumpur")).format(shortTime).takeLast(5),
+                    Modifier.weight(1f,fill=false),fontSize=10.sp,lineHeight=14.sp,maxLines=1)
+                Icon(Icons.Default.Info,tr("Live information"),Modifier.size(14.dp))
+            }
+        }
+    }
+    @Composable private fun LiveSettings(page:String){
+        preferenceRevision
+        when(page){
+            "Smart search"->{
+                SmartSwitch("deepAddress",tr("Deep search"))
+                SmartSwitch("streetLookup","Nominatim · "+tr("Street lookup"))
+                SmartSwitch("estimateAddress",tr("Estimate missing numbers"))
+                SmartSwitch("houseNumbers",tr("House numbers"))
+                SmartSwitch("rememberAddress",tr("Save confirmed pins on this phone"),false)
+                TextButton(onClick={clearDoors()}){Text(tr("Clear saved pins"))}
+                Text("Deep search checks nearby OpenStreetMap addresses. An estimate needs confirmation. Zoom in to see mapped numbers.",style=MaterialTheme.typography.bodySmall)
+            }
+            "Navigation alerts"->{
+                SmartSwitch("speedSigns",tr("Road speed limits"))
+                SmartSwitch("mappedCameras",tr("Mapped camera reminders"))
+                SmartSwitch("restAhead",tr("Rest areas ahead"))
+                SmartSwitch("roadChanges",tr("Mapped road changes"))
+                SmartSwitch("tollAlerts",tr("Toll plaza"))
+                SmartSwitch("rainWarnings",tr("District weather warnings"))
+                SmartSwitch("floodAlerts",tr("Flood forecast"))
+                SmartSwitch("waterLevels",tr("Water level"))
+                Text("GPS and route status stay visible. Map reminders are advisory. Always follow local signs.",style=MaterialTheme.typography.bodySmall)
+            }
+            else->{
+                val entries=activeTiles()
+                if(entries.isNotEmpty())SectionTitle(tr("Navigation alerts"))
+                entries.forEach{item->
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                        DriveGlyph(item.type,tileColor(item.type),Modifier.size(32.dp))
+                        Text(listOf(tr(item.type.title),item.detail,if(item.distance>0 && item.type!=Advisory.WATER)turnDistance(item.distance) else "").filter{it.isNotEmpty()}.joinToString(" · "))
+                    }
+                }
+                SectionTitle(tr("Local forecast"))
+                conditions.zones.forEach{z->
+                    Text(tr(z.section)+" · "+z.district+" · "+z.whenAt.format(shortTime),fontWeight=FontWeight.Bold)
+                    z.prediction?.let{day->Text("MET · "+tr(forecastLabel(day.period(z.whenAt.hour)))+" · "+day.low+"–"+day.high+" °C")}
+                    z.warning?.let{Text("MET · "+it.title+" · "+it.until.format(shortTime))}
+                    z.flood?.let{Text("JPS · "+it.area+" · "+it.end.format(shortTime))}
+                }
+                if(conditions.zones.isEmpty())Text(tr("District unavailable"))
+                conditions.water.take(5).forEach{(s,km)->
+                    Text("JPS · "+s.name+" · "+s.level+" · "+number(km,1)+" km straight-line · "+s.reading?.format(shortTime))
+                }
+                Text("Approximate districts from nearby JPS stations. Forecasts cover periods. A water alert does not confirm road flooding. Missing data cannot rule out hazards.",style=MaterialTheme.typography.bodySmall)
+                SectionTitle(tr("Sources")+" · MYT")
+                enabledFeeds().forEach{feed->
+                    Text(feed.title+" · "+feedTime(feed),style=MaterialTheme.typography.bodyMedium)
+                }
+                if(option("rates")){
+                    Text("LATAR · P.U. (A) 283/2026 · Class 1",style=MaterialTheme.typography.bodySmall)
+                    val today=malaysiaTime().toLocalDate()
+                    live.tariffs.filter{today in it.from..it.until}.groupBy{it.sen}.forEach{(sen,plazas)->
+                        Text("RM "+number(sen/100.0,2)+" · "+plazas.joinToString(", "){it.plaza},style=MaterialTheme.typography.bodySmall)
+                    }
+                }
+                TextButton(onClick={refreshLive()}){Text(tr("Refresh"))}
+                ActionRow(Icons.Default.Info,tr("Traffic info")){panel("Traffic")}
+                SmartSwitch("liveStrip",tr("Show on map"))
+                SmartSwitch("autoLive",tr("Refresh while app is open"))
+                SmartSwitch("forecast",tr("Local forecast"))
+                SmartSwitch("rates",tr("Toll rates"))
+                ActionRow(Icons.Default.Settings,tr("Navigation alerts")){panel("Navigation alerts")}
+            }
+        }
+    }
+
+
     private var roadData=RoadData()
     private var roadNotice by mutableStateOf<RoadNotice?>(null)
     private var roadLimit by mutableStateOf<Int?>(null)
@@ -4173,44 +4542,24 @@ class MainActivity : ComponentActivity() {
     private val roadLock=RoadLock()
     private var lastNoticeAt=0L
     private var announcedSpeed=false
-    private var weatherDistrict=""
-    private var districtAt=0L
-    private val weatherWorker=Executors.newSingleThreadExecutor()
-    private var lastWeatherAt=0L
-    private var weather by mutableStateOf<List<WeatherItem>>(emptyList())
-    private var weatherStatus by mutableStateOf("")
     private var restHint:RoadNotice?=null
     private var roadToken=0
     private fun resetRoadInfo(){
         roadToken++
         signalLastAt=0
         roadData=RoadData()
-        roadLimit=null;overspeed=false;roadNotice=null;restHint=null
-        speedGate=SpeedAlert();announcedSpeed=false;roadLock.reset();weatherDistrict=""
+        roadLimit=null;overspeed=false;roadNotice=null;roadAlerts=emptyList();restHint=null
+        speedGate=SpeedAlert();announcedSpeed=false;roadLock.reset()
         map.tollSegments=emptyList()
         map.tollTracker=null
     }
     private fun loadWeather(){
-        val now=SystemClock.elapsedRealtime()
-        if(lastWeatherAt!=0L && now-lastWeatherAt<900000)return
-        lastWeatherAt=now
-        val malay=uiLanguage()=="ms"
-        weatherStatus="…"
-        weatherWorker.execute{
-            val items=runCatching{weatherItems(JSONArray(fetch("https://api.data.gov.my/weather/warning?limit=30")),malay)}.getOrNull()
-            handler.post{
-                if(!isDestroyed){
-                    if(items==null)lastWeatherAt-=780000L
-                    weather=items.orEmpty()
-                    weatherStatus=if(items==null)tr("Weather unavailable") else ""
-                }
-            }
-        }
+        live.refresh(setOf(Feed.WARNINGS),true,uiLanguage()=="ms",true)
     }
-
     private fun activeWeather():List<WeatherItem>{
+        if(!fresh(Feed.WARNINGS))return emptyList()
         val now=malaysiaTime()
-        return weather.filter{now>=it.from && now<it.until}
+        return live.alerts.filter{now>=it.from && now<it.until}
     }
     private fun updateRoadNotice(fix:Location,progress:Double){
         val busy=navAlert!=NavAlert.NONE || stopArrived || !guidanceReady || arrivalMark!=null ||
@@ -4231,27 +4580,16 @@ class MainActivity : ComponentActivity() {
         }
         data.ahead.forEach{
             val left=it.distance-trackedKm
-            if(left in .01..(if(it.type==Advisory.TOLL)1.0 else .55) && (it.type==Advisory.TOLL || option("mappedCameras")))
+            if(left in .01..(if(it.type==Advisory.TOLL)1.0 else .55) && enabledAlert(it.type))
                 list.add(it.copy(distance=left))
         }
         if(list.none{it.type==Advisory.TOLL}){
             map.tollSegments.firstOrNull{it.start-trackedKm in .01.. .8}?.let{list.add(RoadNotice(Advisory.PAID,it.start-trackedKm))}
         }
         if(option("restAhead"))restHint?.let{if(it.distance-trackedKm in .02..3.0)list.add(it.copy(distance=it.distance-trackedKm))}
-        if(option("rainWarnings",false)){
-            loadWeather()
-            val area=data.districts.firstOrNull{district->activeWeather().any{item->
-                Regex("(?i)\\b"+Regex.escape(district)+"\\b").containsMatchIn(item.text)
-            }}
-            val time=SystemClock.elapsedRealtime()
-            if(area.orEmpty()!=weatherDistrict || time-districtAt>600000L){
-                weatherDistrict=area.orEmpty()
-                districtAt=time
-            }
-            if(area!=null && time-districtAt<15000L)
-                list.add(RoadNotice(Advisory.WEATHER,0.0,area))
-        }
-        roadNotice=chooseNotice(busy || near,list)
+        list.removeAll{!enabledAlert(it.type)}
+        roadAlerts=if(busy)emptyList() else orderedAlerts(list)
+        roadNotice=chooseNotice(busy || near,roadAlerts)
         if(roadNotice?.type==Advisory.SPEED && !announcedSpeed && lastValidFixAt-lastNoticeAt>30000){
             cue(Cue.SPEED)
             lastNoticeAt=lastValidFixAt
@@ -4284,22 +4622,21 @@ class MainActivity : ComponentActivity() {
         val token=roadToken
         val spine=routeOptions.getOrNull(activeOption)?.nodes.orEmpty()
         val km=trackedKm
-        val extra=option("rainWarnings",false)
+        val tariffs=live.tariffs.takeIf{option("rates")}.orEmpty()
         val basePaid=map.tollSegments
         val corridor=(0..10).map{route.remainingPath(km+it*.30,0.0).first()}.distinct()
             .joinToString(","){"${number(it.lat)},${number(it.lon)}"}
         val nearby="(around:210,$corridor)"
-        val regions=if(extra)"is_in(${number(point.lat)},${number(point.lon)});area._[boundary=administrative][admin_level~\"^(5|6|7|8)$\"];out tags;" else ""
         signalBusy=true;signalLastAt=now;signalCentre=point
         signalWorker.execute{
             val elements=runCatching{
                 fetchOverpass("[out:json][timeout:15];(node[highway~\"^(traffic_signals|speed_camera|toll_gantry)$\"]$nearby;"+
                     "node[barrier=toll_booth]$nearby;node[enforcement]$nearby;rel[type=enforcement]$nearby;);out geom;"+
-                    "way[highway][~\"^(maxspeed|bridge|layer|tunnel|toll)\"~\".\"]$nearby;out geom;"+regions).getJSONArray("elements")
+                    "(way[highway][~\"^(maxspeed|bridge|layer|tunnel|toll|construction)\"~\".\"]$nearby;way[highway=construction]$nearby;way[highway][~\"^(motor_vehicle|motorcar|access)$\"~\"^no$\"]$nearby;);out geom;").getJSONArray("elements")
             }.recoverCatching{
                 fetchOverpass("[out:json][timeout:10];node[highway=traffic_signals]$nearby;out body;").getJSONArray("elements")
             }.getOrNull()
-            val data=elements?.let{runCatching{readRoads(it,route,spine,km)}.getOrNull()}
+            val data=elements?.let{runCatching{readRoads(it,route,spine,km,tariffs)}.getOrNull()}
             val locations=(0 until (elements?.length()?:0)).mapNotNull{i->
                 val e=elements?.optJSONObject(i)?:return@mapNotNull null
                 if(e.optJSONObject("tags")?.optString("highway")!="traffic_signals")return@mapNotNull null
@@ -4326,7 +4663,7 @@ class MainActivity : ComponentActivity() {
         nextSignal=active.minOfOrNull{it.second}
         map.setSignals(emptyList(),active.map{it.first})
         if(navAlert!=NavAlert.NONE || currentMode!="Guidance"){
-            fuelHint=null;roadNotice=null;roadLimit=null;overspeed=false
+            fuelHint=null;roadNotice=null;roadAlerts=emptyList();roadLimit=null;overspeed=false
             map.setManeuvers(emptyList());clearJunctionHint()}
     }
 
@@ -4959,6 +5296,7 @@ class MainActivity : ComponentActivity() {
             markArrival()
         }
         if(remainingKm<=.5 || arrivalMark!=null)scanParking()
+        if(remainingKm<=.2 && guidanceFollow && map.zoom>=17)updateDoorLabels(selected?.point?:p,map.zoom)
         updateRoadNotice(location,routeProgress)
         if(arrivalMark==null)updateFuel(trackedKm,routeProgress) else fuelHint=null
         if(roadNotice!=null || projection.distanceKm>.015 || (complex && location.accuracy>14) ||
@@ -5245,6 +5583,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onDestroy(){
         window.decorView.removeCallbacks(refreshInsets)
+        labelsWorker.shutdownNow()
         cancelRead()
-        activeNetwork?.let{try{getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it)}catch(_:Exception){}};stopGuidance();updates.close();cues.close();localWorker.shutdownNow();weatherWorker.shutdownNow();fuelWorker.shutdownNow();facilityWorker.shutdownNow();placeWorker.shutdownNow();shareWorker.shutdownNow();speech?.shutdown();speech=null;closeSource();finishLocation();worker.shutdownNow();searchWorker.shutdownNow();routeWorker.shutdownNow();signalWorker.shutdownNow();map.close();handler.removeCallbacksAndMessages(null);try{HttpResponseCache.getInstalled()?.flush()}catch(_:Exception){};super.onDestroy()}
+        activeNetwork?.let{try{getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it)}catch(_:Exception){}};stopGuidance();updates.close();cues.close();localWorker.shutdownNow();live.close();fuelWorker.shutdownNow();facilityWorker.shutdownNow();placeWorker.shutdownNow();shareWorker.shutdownNow();speech?.shutdown();speech=null;closeSource();finishLocation();worker.shutdownNow();searchWorker.shutdownNow();routeWorker.shutdownNow();signalWorker.shutdownNow();map.close();handler.removeCallbacksAndMessages(null);try{HttpResponseCache.getInstalled()?.flush()}catch(_:Exception){};super.onDestroy()}
 }

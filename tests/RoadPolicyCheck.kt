@@ -1,6 +1,5 @@
 package com.laluan.my
 
-import java.time.LocalDate
 
 fun main() {
     check(roadShield("181")=="181" && roadShield("E 5")=="E5" && roadShield("b12")=="B12")
@@ -43,10 +42,5 @@ fun main() {
     check(preferRoute(listOf(costs[0],1800.0 to TollState.AVOIDED),0,true)==0)
     check(forwardOption(listOf(300.0,345.0),listOf(true,false),0)==1)
     check(forwardOption(listOf(300.0,410.0),listOf(true,false),0)==0)
-    val d=LocalDate.parse("2026-12-29")
-    check(plazaFare("Plaza Tol Ijok",d)=="Class 1 · RM 2.50")
-    check(plazaFare("Kundang Barat",d)=="Class 1 · RM 1.30")
-    check(plazaFare("Eco Grandeur",d)=="Class 1 · RM 1.15")
-    check(plazaFare("Unknown",d)==null && plazaFare("Ijok",d.minusYears(1))==null)
     println("PASS: route shields, access, clustering, speed and heading gates, advisories, tolls and forward routes")
 }

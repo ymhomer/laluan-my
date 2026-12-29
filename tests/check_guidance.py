@@ -74,6 +74,7 @@ with TemporaryDirectory() as directory:
         "java", "-cp", str(lib / "*"), "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
         "-no-stdlib", "-no-reflect", "-classpath", dependencies, "-d", road_jar,
         src / "RoadPolicy.kt", src / "RouteProgress.kt", src / "RoadData.kt",
+        src / "LiveData.kt", src / "LiveOverview.kt", src / "PlaceSearch.kt", src / "DoorSearch.kt",
         fixtures / "Adapter.kt", fixtures / "Fixtures.kt",
     ], check=True)
     subprocess.run(["java", "-cp", str(road_jar) + os.pathsep + dependencies,

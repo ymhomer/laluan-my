@@ -20,3 +20,9 @@ Brand icons are used to identify stations. Trademarks belong to their respective
 - [Shell](https://www.shell.com.my/etc.clientlibs/amidala/clientlibs/theme-base/resources/favicon/apple-touch-icon.png)
 - [Petron](https://www.petron.com.my/wp-content/uploads/2018/01/petron-70.png)
 - [Caltex](https://www.caltex.com/etc/designs/caltex/favicon/favicon-32x32.png)
+
+Additional data services
+- MET Malaysia via data.gov.my, https://developer.data.gov.my/realtime-api/weather
+- JPS Public InfoBanjir station readings and flood bulletins, https://publicinfobanjir.water.gov.my/
+- OpenStreetMap Nominatim street lookup, https://operations.osmfoundation.org/policies/nominatim/
+- Selected LATAR Class 1 toll rates from Federal Gazette P.U. (A) 283/2026.

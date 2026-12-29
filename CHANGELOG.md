@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.3-alpha.1 · Build 36 — 2026-12-30
+
+### Addresses and local conditions
+
+- Try **Deep search** after a house-number search. Check the mapped entrance or house, confirm an estimated pin, or move it yourself. At zoom 17 and above, mapped numbers can appear on the map. In **Smart search**, opt in to saving individual confirmed pins on this phone.
+- Tap the map strip to inspect **Live information**. Check MET Malaysia forecasts and warnings, nearby JPS station alerts, district flood bulletins and the limited LATAR Class 1 rate table. Times use Malaysia time. A high water level alone cannot establish whether a road is flooded.
+- Square navigation controls share space with up to three prioritised alerts and a count for more. Tap for details. Map-based restrictions and construction indicators depend on route geometry and road data. Directions and spoken manoeuvres keep priority.
+- Use **Navigation alerts** to choose reminders. Use **Live information** to control foreground refresh and the map strip. Cached, unavailable and built-in data are labelled.
+
 ## 0.9.2-alpha.3 · Build 35 — 2026-12-29
 
 ### Driving in Malaysia

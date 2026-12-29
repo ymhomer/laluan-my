@@ -190,6 +190,20 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
     var tollSegments=emptyList<RoadSpan>()
     var tollTracker:RouteProgress?=null
     var tollProgress=0.0
+    private var doorPoints=emptyList<Door>()
+    fun numbers(points:List<Door>){
+        if(doorPoints==points)return
+        doorPoints=points
+        loadedStyle?.let(::drawNumbers)
+    }
+    private fun drawNumbers(style:Style){
+        val features=JSONArray()
+        doorPoints.forEach{d->
+            val label=JSONObject().put("number",d.number)
+            features.put(JSONObject(point(d.point)).put("properties",label))
+        }
+        style.getSourceAs<GeoJsonSource>("doors")?.setGeoJson(JSONObject().put("type","FeatureCollection").put("features",features).toString())
+    }
     private var renderedPaid=""
     private var cachedPaid:List<RoadSpan>?=null
     private var cachedTracker:RouteProgress?=null
@@ -424,7 +438,7 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
         map.setStyle(Style.Builder().fromUri(if(nightMode)nightStyle else dayStyle)) { style ->
             if(closed || request!=styleRequest)return@setStyle
             if (nightMode) tuneNight(style)
-            listOf("parking","tolls","alternatives","arrival-flag","history","history-start","history-stops","history-end","trip","future","position","destination","signals","signals-ahead","personal","maneuvers","primary-turn","turn-stroke","results","selected-result").forEach { style.addSource(GeoJsonSource(it,emptyFeatures())) }
+            listOf("doors","parking","tolls","alternatives","arrival-flag","history","history-start","history-stops","history-end","trip","future","position","destination","signals","signals-ahead","personal","maneuvers","primary-turn","turn-stroke","results","selected-result").forEach { style.addSource(GeoJsonSource(it,emptyFeatures())) }
             style.addLayer(LineLayer("alternative-casing","alternatives").withProperties(
                 lineColor(if(nightMode)"#10263D" else "#FFFFFF"),lineWidth(9f),
                 lineCap(Property.LINE_CAP_ROUND),lineJoin(Property.LINE_JOIN_ROUND)))
@@ -486,6 +500,11 @@ internal class NavigationMap(context: Context) : FrameLayout(context) {
             style.addLayer(SymbolLayer("arrival-marker","arrival-flag").withProperties(
                 iconImage("arrival-flag-icon"),iconAnchor(Property.ICON_ANCHOR_BOTTOM),iconSize(.72f),
                 iconAllowOverlap(true),iconIgnorePlacement(true),iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT)))
+            style.addLayer(SymbolLayer("door-labels","doors").withProperties(
+                textField(org.maplibre.android.style.expressions.Expression.get("number")),textSize(13f),
+                textColor(Color.rgb(17,46,68)),textHaloColor(Color.WHITE),textHaloWidth(1.6f),
+                textAllowOverlap(false),textIgnorePlacement(false)).apply{minZoom=17f})
+            drawNumbers(style)
             style.addLayer(CircleLayer("parking-dots","parking").withProperties(circleColor("#005C9B"),circleRadius(15f),circleStrokeWidth(2f),circleStrokeColor(Color.WHITE)))
             style.addLayer(SymbolLayer("parking-labels","parking").withProperties(
                 textField(org.maplibre.android.style.expressions.Expression.get("label")),

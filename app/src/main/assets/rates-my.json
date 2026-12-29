@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "currency": "MYR",
+  "source": "Federal Gazette P.U. (A) 283/2026",
+  "rates": [
+    {
+      "plaza": "Ijok",
+      "sen": 250,
+      "from": "2026-08-07",
+      "until": "2048-10-28"
+    },
+    {
+      "plaza": "Kuang Barat",
+      "sen": 250,
+      "from": "2026-08-07",
+      "until": "2048-10-28"
+    },
+    {
+      "plaza": "Kuang Timur",
+      "sen": 250,
+      "from": "2026-08-07",
+      "until": "2048-10-28"
+    },
+    {
+      "plaza": "Taman Rimba Templer",
+      "sen": 250,
+      "from": "2026-08-07",
+      "until": "2048-10-28"
+    },
+    {
+      "plaza": "Kundang Timur",
+      "sen": 130,
+      "from": "2026-08-07",
+      "until": "2048-10-28"
+    },
+    {
+      "plaza": "Kundang Barat",
+      "sen": 130,
+      "from": "2026-08-07",
+      "until": "2048-10-28"
+    },
+    {
+      "plaza": "Eco Grandeur",
+      "sen": 115,
+      "from": "2026-08-07",
+      "until": "2048-10-28"
+    }
+  ],
+  "class": 1
+}

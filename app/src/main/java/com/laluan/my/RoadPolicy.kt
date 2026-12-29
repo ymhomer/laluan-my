@@ -68,7 +68,9 @@ internal fun speedValue(tags:Map<String,String>,forward:Boolean):Int? {
 
 internal enum class Advisory(val title:String){
     SPEED("Check speed"), CAMERA("Speed camera"), RED("Red-light camera"), TOLL("Toll plaza"), PAID("Toll road ahead"),
-    LIMIT("Speed limit ahead"), REST("R&R"), WEATHER("Weather warning")
+    LIMIT("Speed limit ahead"), REST("R&R"), WEATHER("Weather warning"),
+    GPS("GPS"), NETWORK("Network"), CLOSED("Mapped restriction"), WORKS("Roadworks"), WATER("Water level"),
+    FLOOD("Flood forecast"), RAIN("Rain forecast"), PARKING("Parking")
 }
 internal data class RoadNotice(val type:Advisory,val distance:Double,val detail:String="")
 internal fun chooseNotice(busy:Boolean,items:List<RoadNotice>):RoadNotice? =
@@ -94,19 +96,6 @@ internal fun sameApproach(route:List<Long>,access:List<Long>):Boolean {
     return access.drop(shared).none{it in main}
 }
 
-
-// Class 1 posted tariffs only. Federal Gazette P.U. (A) 283/2026.
-internal fun plazaFare(raw:String,date:java.time.LocalDate):String? {
-    if(date.toString() !in "2026-08-07".."2048-10-28")return null
-    val name=raw.lowercase(java.util.Locale.ROOT).removePrefix("plaza tol ").removeSuffix(" toll plaza").trim()
-    val price=when(name){
-        "ijok","kuang barat","kuang timur","taman rimba templer"->"2.50"
-        "kundang timur","kundang barat"->"1.30"
-        "eco grandeur"->"1.15"
-        else->return null
-    }
-    return "Class 1 · RM $price"
-}
 
 internal fun mergedSpans(parts:List<RoadSpan>):List<RoadSpan> {
     val spans=mutableListOf<RoadSpan>()

@@ -1,6 +1,13 @@
 # Laluan MY device acceptance plan
 
-Build 35 is an alpha. This document lists checks to run on Android. All rows begin unverified. Use a parked car, a passenger, an emulator or a controlled GPS replay for interactions. Record Android version, device, app version, locale, display size and provider status with each result. Avoid real home or work locations in shared test evidence.
+Build 36 is an alpha. This document lists checks to run on Android. All rows begin unverified. Use a parked car, a passenger, an emulator or a controlled GPS replay for interactions. Record Android version, device, app version, locale, display size and provider status with each result. Avoid real home or work locations in shared test evidence.
+
+## Build 36 checks
+
+- Upgrade from 35 and confirm saved places and preferences. Check cold launch, background return, no GPS and no network. Keep the attribution visible and the map responsive in both orientations.
+- Check fresh, cached, expired and failed sources. Compare the forecast period and local time at midnight. Check station age, district ambiguity, flood expiry and a missing rate. Confirm no false road closure and no overlapping speech.
+- Search for a slash street, wrong state, missing house, postcode conflict and repeated street names. Verify explicit deep search, estimate confirmation, pin persistence and deletion. Zoom across 17 and disable numbers.
+- Simulate simultaneous GPS loss, toll, weather and high water. Check overflow, quick tools, Android system bars, large fonts and parking after arrival. Verify each switch and device language.
 
 ## Build 35 road and arrival checks
 

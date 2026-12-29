@@ -37,7 +37,7 @@ internal data class RoadData(val limits:List<Pair<RoadSpan,Int>> = emptyList(),
 
 private fun JSONObject.point():GeoPoint? = GeoPoint(optDouble("lat"),optDouble("lon")).takeIf{it.valid}
 
-internal fun readRoads(elements:JSONArray,route:RouteProgress,nodes:List<Long>,km:Double):RoadData {
+internal fun readRoads(elements:JSONArray,route:RouteProgress,nodes:List<Long>,km:Double,tariffs:List<Tariff> = emptyList()):RoadData {
     val limits=mutableListOf<Pair<RoadSpan,Int>>()
     val elevated=mutableListOf<RoadSpan>()
     val paid=mutableListOf<RoadSpan>()
@@ -71,6 +71,10 @@ internal fun readRoads(elements:JSONArray,route:RouteProgress,nodes:List<Long>,k
                     speedValue(tags,forward)?.let{limits.add(section to it)}
                     if(tags["bridge"]=="yes" || tags["tunnel"]=="yes" || (tags["layer"]?.toIntOrNull()?:0)!=0)elevated.add(section)
                     if(tags["toll"]=="yes")paid.add(section)
+                    val access=tags["motorcar"]?:tags["motor_vehicle"]?:tags["vehicle"]?:tags["access"]
+                    if(access=="no")ahead.add(RoadNotice(Advisory.CLOSED,left.progressKm,"OSM"))
+                    else if(tags["highway"]=="construction" || tags["construction"]?.let{it!="no"}==true)
+                        ahead.add(RoadNotice(Advisory.WORKS,left.progressKm,"OSM"))
                 }
             }
             "relation"->{
@@ -98,7 +102,7 @@ internal fun readRoads(elements:JSONArray,route:RouteProgress,nodes:List<Long>,k
                 if(e.optLong("id") !in next || (t.optString("barrier")!="toll_booth" && t.optString("highway")!="toll_gantry"))continue
                 val m=route.project(e.point()?:continue,km-.1,km+4)?:continue
                 if(m.distanceKm>.012)continue
-                ahead.add(RoadNotice(Advisory.TOLL,m.progressKm,plazaFare(name,malaysiaTime().toLocalDate())?:name))
+                ahead.add(RoadNotice(Advisory.TOLL,m.progressKm,fareFor(tariffs,name,malaysiaTime().toLocalDate())?:name))
             }
         }
     }

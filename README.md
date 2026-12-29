@@ -2,13 +2,28 @@
 
 A personal, non-profit, open-source Android navigation companion for Malaysia. Created and maintained by Alan Tan with AI assistance from ChatGPT and OpenAI Codex.
 
-**0.9.2 Alpha 3 · Build 35** · 29 December 2026 · Android 8.0 or later
+**0.9.3 Alpha 1 · Build 36** · 30 December 2026 · Android 8.0 or later
 
 [Download a published APK](https://github.com/ymhomer/laluan-my/releases) · [Changelog](CHANGELOG.md) · [Device tests](DEVICE-TESTS.md) · [Report a problem](#report-a-problem)
 
-Look for `LaluanMY-v0.9.2-alpha.3-build35.apk` under the matching release. Source builds can precede publication. This alpha still needs device and road testing. Review your route before departure and follow road signs. ETAs exclude live traffic. Mapped signals do not show live light phases.
+Look for `LaluanMY-v0.9.3-alpha.1-build36.apk` under the matching release. Source builds can precede publication. This alpha still needs device and road testing. Review your route before departure and follow road signs. ETAs exclude live traffic. Mapped signals do not show live light phases.
 
-## What's new in Build 35
+## What's new in Build 36
+
+### Addresses and local conditions
+
+- Try **Deep search** after a house-number search. Check the mapped entrance or house, confirm an estimated pin, or move it yourself. At zoom 17 and above, mapped numbers can appear on the map. In **Smart search**, opt in to saving individual confirmed pins on this phone.
+- Tap the map strip to inspect **Live information**. Check MET Malaysia forecasts and warnings, nearby JPS station alerts, district flood bulletins and the limited LATAR Class 1 rate table. Times use Malaysia time. A high water level alone cannot establish whether a road is flooded.
+- Square navigation controls share space with up to three prioritised alerts and a count for more. Tap for details. Map-based restrictions and construction indicators depend on route geometry and road data. Directions and spoken manoeuvres keep priority.
+- Use **Navigation alerts** to choose reminders. Use **Live information** to control foreground refresh and the map strip. Cached, unavailable and built-in data are labelled.
+
+### Data and coverage
+
+The app refreshes enabled feeds while visible. MET district forecasts refresh hourly, warnings every 10 minutes, JPS data every 15 minutes and the project tariff table daily. Each service can be delayed or unavailable. The temperature range is a forecast. The source list records fetch times. Water alerts require a station reading no older than 45 minutes within 5 km. The nearest unambiguous monitoring district approximates your location, the route midpoint and destination. These samples can miss local hazards. Check [MET Malaysia](https://developer.data.gov.my/realtime-api/weather), [Public InfoBanjir](https://publicinfobanjir.water.gov.my/) and the [highway authority](https://www.llm.gov.my/) before travelling. The bundled LATAR table covers seven named plazas. A daily GitHub check can refresh that table. Always confirm fares and restrictions with operators.
+
+Live feeds use public datasets without sending your route or coordinates. JPS station locations also support district matching for weather. Automatic refresh can be turned off. Turn off house numbers to disable zoom-based Overpass queries near the map centre. Deep search may send street and locality to Nominatim and a road centre to Overpass. The original search still uses Photon. Coverage varies by street. Estimates need four nearby matching addresses. Never rely on an estimated pin as a verified entrance. Saved pins remain local until cleared.
+
+## Previous driving features
 
 ### Driving in Malaysia
 
@@ -92,7 +107,7 @@ After switching apps, the map resumes and guidance controls reappear. The contro
 
 Home, Work, favorites, recent destinations, settings and trip checkpoints are stored on the device. Relevant location coordinates, route requests and search text are sent to configured service providers as needed. Optional data-only service configuration checks can be disabled. Navigation needs location permission and uses an active-trip foreground service. The app observes ordinary audio mode for optional call indications. It does not collect caller identity or phone state. The project does not operate an analytics service.
 
-Commute planning sends the same route request as manual planning. System reminders use local time and can reschedule after restart without background location access. Parking stores one location and note on this phone. Optional entrance learning stores separate entrance coordinates and visit counts. Road and parking lookups send route coordinates and nearby locations to Overpass and routing providers. Weather requests download public warnings for local filtering. Turning parking memory off deletes the pin. Optional turn learning keeps up to 100 approximate junction keys per list on the device, including approach direction and turn type. Repeated deviations can include intentional detours. Use **Smart guidance → Clear turn history** to delete both lists.
+Commute planning sends the same route request as manual planning. System reminders use local time and can reschedule after restart without background location access. Parking stores one location and note on this phone. Optional entrance learning stores separate entrance coordinates and visit counts. Road and parking lookups send route coordinates and nearby locations to Overpass and routing providers. Forecasts, warnings and station readings are downloaded for on-device filtering. The strip shows the oldest fresh fetch time among enabled weather and water feeds. Tap it for individual timestamps. Turning parking memory off deletes the pin. Optional turn learning keeps up to 100 approximate junction keys per list on the device, including approach direction and turn type. Repeated deviations can include intentional detours. Use **Smart guidance → Clear turn history** to delete both lists.
 
 While navigating, the app saves an active trace in private storage about every 20 seconds and at lifecycle or itinerary changes. Recovery may lose the last unsaved fixes. After process death, guidance needs a fresh position and online route calculation. Time spent with the process stopped is excluded from the recovered elapsed time. A new trip replaces the unfinished one. Only the latest 100 saved trips are kept.
 
@@ -113,9 +128,9 @@ On Windows, replace `./gradlew` with `gradlew.bat`. The debug APK appears at `ap
 ### Publishing an update
 
 1. Increment the Android version code and align the project metadata, Gradle, user agents, homepage, change history and device tests. Keep the signing key outside Git.
-2. Run the build and tests above. Verify the candidate with `python3 tests/release_metadata.py path/to/LaluanMY-v0.9.2-alpha.3-build35.apk`. Use the correct filename for each build.
+2. Run the build and tests above. Verify the candidate with `python3 tests/release_metadata.py path/to/LaluanMY-v0.9.3-alpha.1-build36.apk`. Use the correct filename for each build.
 3. Integrate reviewed source, documentation, tests and workflows into `main`. Recheck the resulting tree and tag the verified commit. Preserve all previous tags and releases.
-4. Use the matching GitHub tag, such as `v0.9.2-alpha.3`. Mark Alpha, Beta and RC builds as pre-releases. Attach one signed APK with the exact name, such as `LaluanMY-v0.9.2-alpha.3-build35.apk`. GitHub release metadata must include its SHA-256 digest.
+4. Use the matching GitHub tag, such as `v0.9.3-alpha.1`. Mark Alpha, Beta and RC builds as pre-releases. Attach one signed APK with the exact name, such as `LaluanMY-v0.9.3-alpha.1-build36.apk`. GitHub release metadata must include its SHA-256 digest.
 5. Compare the two remote Git trees at publication. Verify the public download against the tagged metadata and the previous signer. The read-only **Audit published APK** workflow supports the `LALUAN_SIGNER_SHA256` certificate fingerprint variable. Confirm the previous version detects the update and the new version does not offer itself again. Report any outstanding differences.
 
 ## Technology and services
@@ -127,7 +142,8 @@ On Windows, replace `./gradlew` with `gradlew.bat`. The debug APK appears at `ap
 | MapLibre Native 13.8.0 and OpenFreeMap | Vector map and styles |
 | OpenStreetMap | Map and road data |
 | OSRM | Route calculations and intersection topology |
-| Photon and Overpass API | Address, facilities and mapped road features |
+| Photon, Nominatim and Overpass API | Address, facilities and mapped road features |
+| MET Malaysia and JPS | District weather and water alerts |
 | Android Text-to-Speech and location APIs | Voice guidance and positioning |
 
 Internet access is required for online search, routing and uncached map data. The application uses public service endpoints for personal testing. Availability, rate limits, geographic coverage and applicable terms depend on each provider. Operators of larger deployments should arrange appropriate service infrastructure. See [OpenStreetMap attribution and licensing](https://www.openstreetmap.org/copyright), [OpenFreeMap](https://openfreemap.org/), [OSRM](https://project-osrm.org/), [Photon](https://github.com/komoot/photon), and [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API).

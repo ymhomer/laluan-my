@@ -469,5 +469,35 @@ Flood warnings|Amaran banjir|水灾警报|水災警報|வெள்ள எச்
 Road closures|Penutupan jalan|道路封闭|道路封閉|சாலை மூடல்கள்
 Parking entrance|Pintu masuk parkir|停车场入口|停車場入口|நிறுத்துமிட நுழைவாயில்
 Paid|Berbayar|收费|收費|கட்டணம்
-Free|Percuma|免费|免費|இலவசம்"""
+Free|Percuma|免费|免費|இலவசம்
+Built-in rates|Kadar terbina dalam|内置费率|內建費率|உள்ளமைந்த கட்டணங்கள்
+Cached|Dalam cache|已缓存|已快取|சேமித்தது
+Clear saved pins|Padam pin tersimpan|清除已存标记|清除已存標記|சேமித்த இடங்களை நீக்கு
+Deep search|Carian mendalam|深度搜索|深度搜尋|ஆழ்ந்த தேடல்
+District unavailable|Daerah tidak diketahui|无法确定地区|無法確定地區|மாவட்டம் கிடைக்கவில்லை
+Estimate missing numbers|Anggar nombor yang tiada|估算缺少的门牌|估算缺少的門牌|விடுபட்ட எண்களை மதிப்பிடு
+Estimated address|Alamat anggaran|估算地址|估算地址|மதிப்பிட்ட முகவரி
+Flood forecast|Ramalan banjir|水灾预报|水災預報|வெள்ள முன்னறிவிப்பு
+House numbers|Nombor rumah|门牌号码|門牌號碼|வீட்டு எண்கள்
+Live information|Maklumat semasa|实时信息|即時資訊|நடப்புத் தகவல்
+Local forecast|Ramalan setempat|本地预报|本地預報|உள்ளூர் முன்னறிவிப்பு
+Mapped road changes|Perubahan jalan pada peta|地图道路变更|地圖道路變更|வரைபடச் சாலை மாற்றங்கள்
+Navigation alerts|Amaran navigasi|导航提醒|導航提醒|வழிகாட்டல் எச்சரிக்கைகள்
+Outdated|Lapuk|已过期|已過期|காலாவதியானது
+Refresh while app is open|Muat semula semasa aplikasi dibuka|应用打开时刷新|應用開啟時重新整理|செயலி திறந்திருக்கையில் புதுப்பி
+Remember this address|Ingat alamat ini|记住此地址|記住此地址|இந்த முகவரியை நினைவில் கொள்
+Save confirmed pins on this phone|Simpan pin yang disahkan pada telefon ini|在本机保存确认的标记|在本機儲存確認的標記|உறுதியான இடங்களை இங்கே சேமி
+Smart search|Carian pintar|智能搜索|智慧搜尋|நுண்ணறிவுத் தேடல்
+Sources|Sumber|来源|來源|மூலங்கள்
+Street lookup|Carian jalan|街道查询|街道查詢|தெரு தேடல்
+Toll rates|Kadar tol|过路费率|過路費率|சுங்கக் கட்டணங்கள்
+Unavailable|Tidak tersedia|暂不可用|暫不可用|கிடைக்கவில்லை
+User confirmed|Disahkan pengguna|用户已确认|使用者已確認|பயனர் உறுதிப்படுத்தியது
+Water level|Paras air|水位|水位|நீர்மட்டம்
+Mapped entrance|Pintu masuk pada peta|地图入口|地圖入口|வரைபட நுழைவாயில்
+Mapped restriction|Sekatan pada peta|地图通行限制|地圖通行限制|வரைபடக் கட்டுப்பாடு
+Roadworks|Kerja jalan|道路施工|道路施工|சாலைப் பணிகள்
+Rain forecast|Ramalan hujan|降雨预报|降雨預報|மழை முன்னறிவிப்பு
+No rain forecast|Tiada hujan diramal|预计无雨|預計無雨|மழை எதிர்பார்க்கப்படவில்லை
+Thunderstorms|Ribut petir|雷暴|雷暴|இடியுடன் மழை"""
 }

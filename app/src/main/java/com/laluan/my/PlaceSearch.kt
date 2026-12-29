@@ -14,8 +14,8 @@ internal object PlaceSearch {
     private val roadWords = setOf("jalan","lorong","persiaran","lebuh","lebuh raya","lebuhraya")
 
     private fun words(value: String): List<String> =
-        value.lowercase(Locale.ROOT).replace("p'siaran","persiaran")
-            .split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+        value.lowercase(Locale.ROOT).replace("p'siaran","persiaran").replace(Regex("(?<=\\d)\\s*/\\s*(?=\\d)"),"/")
+            .split(Regex("[^\\p{L}\\p{N}/-]+|(?<!\\d)-|-(?!\\d)")).filter { it.isNotEmpty() }
             .map { aliases[it] ?: it }
 
     private fun queryWords(value: String): List<String> {
@@ -37,8 +37,10 @@ internal object PlaceSearch {
         }?.value
     }
 
-    data class Address(val street: String, val house: String?, val postcode: String?, val city: String?)
+    data class Address(val street: String, val house: String?, val postcode: String?, val city: String?, val district:String?=null,val state:String?=null)
 
+    private val states=listOf("negeri sembilan","pulau pinang","kuala lumpur","selangor","johor","perak","penang","melaka","pahang","kedah","perlis","sabah","sarawak","kelantan","terengganu","putrajaya","labuan")
+    fun key(a:Address)=listOf(a.house,a.street,a.district,a.postcode,a.city,a.state).joinToString("|"){it.orEmpty()}
     fun address(query: String): Address? {
         val tokens = words(query)
         val roadIndex = tokens.indexOfFirst { it in roadWords }
@@ -48,11 +50,23 @@ internal object PlaceSearch {
         val roadSegment = query.split(',').firstOrNull { segment -> words(segment).any { it in roadWords } } ?: query
         val normalized = words(roadSegment)
         val start = normalized.indexOfFirst { it in roadWords }
-        val end = normalized.indexOf(postal).takeIf { it > start } ?: normalized.size
+        val streetEnd = (start+1 until normalized.size).firstOrNull{
+            normalized[it]==postal || normalized[it] in setOf("taman","bandar","kampung","seksyen")
+        }?:normalized.size
+        // A numbered street may be followed by a city without a separating comma.
+        val end=(start+3 until streetEnd).firstOrNull{
+            normalized[it-1].firstOrNull()?.isDigit()==true && normalized[it].firstOrNull()?.isLetter()==true
+        }?:streetEnd
         val street = normalized.subList(start, end).joinToString(" ")
         if (street.length < 7) return null
-        val city = if (postal == null) null else tokens.drop(tokens.lastIndexOf(postal)+1).takeWhile { it !in setOf("selangor","johor","malaysia","perak","penang","melaka","pahang","kedah","perlis","sabah","sarawak","kelantan","terengganu","sembilan") }.joinToString(" ").takeIf { it.isNotBlank() }
-        return Address(street, house, postal, city)
+        val tail=tokens.drop(roadIndex+end-start)
+        val region=states.firstOrNull{tail.joinToString(" ").removeSuffix(" malaysia").endsWith(" "+it) || tail.joinToString(" ").removeSuffix(" malaysia")==it}
+        val rest=tail.filterNot{it=="malaysia"}.dropLast(region?.split(" ")?.size?:0)
+        val district=rest.takeWhile{it!=postal}.takeIf{it.firstOrNull() in setOf("taman","bandar","kampung","seksyen")}
+        val city=(if(postal!=null && rest.lastOrNull()!=postal)rest.drop(rest.indexOf(postal)+1)
+            else if(district==null)rest.takeWhile{it!=postal} else emptyList())
+            .joinToString(" ").ifBlank{null}
+        return Address(street,house,postal,city,district?.joinToString(" "),region)
     }
 
     /**
@@ -66,7 +80,24 @@ internal object PlaceSearch {
         val candidateWords = nameWords + words(detail) + words(house) + words(postal)
         val expectedPostal = postcode(query)
         if (expectedPostal != null && postal.isNotBlank() && expectedPostal != postal) return null
-        val expectedHouse = address(query)?.house
+        val request=address(query)
+        val expectedHouse = request?.house
+        if(request!=null){
+            val road=words(request.street)
+            val index=candidateWords.windowed(road.size).indexOfFirst{it==road}
+            if(index<0)return null
+            if(kind=="Road" && nameWords!=road)return null
+            if(request.state!=null && !words(detail).containsAll(words(request.state)))return null
+            if(kind!="Road" && candidateWords.getOrNull(index+road.size)?.firstOrNull()?.isDigit()==true &&
+                index+road.size<nameWords.size)return null
+            if(expectedHouse!=null){
+                if(kind=="Road" && house.isBlank())return 3
+                if(house.trim().lowercase(Locale.ROOT)!=expectedHouse)return null
+                if(expectedPostal!=null && postal!=expectedPostal)return null
+                if(listOfNotNull(request.city,request.district,request.state).any{part->!candidateWords.containsAll(words(part))})return null
+                return 1
+            }
+        }
         if (expectedHouse != null && house.isNotBlank() && expectedHouse !in words(house)) return null
         if (queryWords == nameWords || (expectedPostal != null && postal == expectedPostal && queryWords.filterNot { it == expectedPostal } == nameWords)) return 0
         if (queryWords.all { term -> candidateWords.any { it == term || (term.length >= 3 && term.none(Char::isDigit) && it.startsWith(term)) } }) return 1
