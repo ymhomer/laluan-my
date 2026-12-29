@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.2-alpha.1 · Build 33 — 2026-12-29
+
+### Turn guidance
+- Read the direction beside the arrow and distance, with road and lane information below. Ordinary turns no longer show a guessed entrance number. Roundabout and signed exit numbers remain.
+- Follow the highlighted turn as the map adjusts to speed, nearby entrances and consecutive turns. Pan to pause following. GPS alerts take priority.
+- Voice prompts adapt to speed and can repeat once when moving again near a turn. Enable local learning to flag junctions where you repeatedly left the route.
+
+### Commutes and parking
+- Enable Smart commute after saving Home and Work. Open the idle map within an hour of either time for a cancellable five-second route preview. The defaults are Monday to Friday at 08:00 and 17:00.
+- Optional system reminders use the phone clock. Android may delay them. They do not start navigation or collect background location.
+- Enable Last parking to remember a stationary position after arrival. Find the purple P, adjust its location or add a level, zone or bay. Finding your car pauses automatic departure.
+
 ## 0.9.1-alpha.4 · Build 32 — 2026-12-28
 
 ### Returning to the app

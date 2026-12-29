@@ -11,6 +11,9 @@ fun main() {
     check(recommended(listOf(patch),current,31)==patch)
     check(recommended(listOf(patch),current,32)==null)
     val alpha=build("0.9.1-alpha.4",32)!!
+    val upgrade=build("0.9.2-alpha.1",33)!!
+    check(recommended(listOf(alpha,upgrade),alpha.name,32)==upgrade)
+    check(recommended(listOf(alpha,upgrade),upgrade.name,33)==null)
     val beta=build("0.9.1-beta.1",33)!!
     val rc=build("0.9.1-rc.1",34)!!
     val stable=build("0.9.1",35,false)!!

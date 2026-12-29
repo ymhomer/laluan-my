@@ -368,5 +368,52 @@ Verification failed|Pengesahan gagal|验证失败|驗證失敗|சரிபா�
 Verifying update|Mengesahkan kemas kini|正在验证更新|正在驗證更新|புதுப்பிப்பைச் சரிபார்க்கிறது
 Version skipped|Versi dilangkau|已跳过此版本|已略過此版本|பதிப்பு தவிர்க்கப்பட்டது
 What's new|Perubahan terkini|更新内容|更新內容|புதிய அம்சங்கள்
-Allow installation, then tap Install again|Benarkan pemasangan, kemudian ketik Pasang sekali lagi|请允许安装后再次点击安装|請允許安裝後再點選安裝|அனுமதி வழங்கிய பிறகு நிறுவு என்பதை மீண்டும் தட்டவும்"""
+Allow installation, then tap Install again|Benarkan pemasangan, kemudian ketik Pasang sekali lagi|请允许安装后再次点击安装|請允許安裝後再點選安裝|அனுமதி வழங்கிய பிறகு நிறுவு என்பதை மீண்டும் தட்டவும்
+Adaptive tilt|Kecondongan adaptif|自动倾斜|自動傾斜|தானியங்கு சாய்வு
+Adaptive zoom|Zum adaptif|自动缩放|自動縮放|தானியங்கு பெரிதாக்கம்
+Approximate position|Lokasi anggaran|大致位置|大致位置|தோராயமான இடம்
+Auto-start commute|Mula perjalanan automatik|自动开始通勤|自動開始通勤|தானாகப் பயணத்தைத் தொடங்கு
+Check the junction|Perhatikan simpang|留意路口|留意路口|சந்திப்பைக் கவனிக்கவும்
+Check this turn|Perhatikan belokan ini|留意此转弯|留意此轉彎|இந்தத் திருப்பத்தைக் கவனிக்கவும்
+Choose times over two hours apart|Pilih waktu lebih dua jam berasingan|两次通勤须相隔两小时以上|兩次通勤須相隔兩小時以上|இரண்டு மணி நேரத்திற்கு மேல் இடைவெளி வேண்டும்
+Clear turn history|Padam sejarah belokan|清除转弯记录|清除轉彎紀錄|திருப்ப வரலாற்றை அழி
+Close turns ahead|Belokan berdekatan di hadapan|前方路口密集|前方路口密集|அடுத்தடுத்து திருப்பங்கள்
+Commute home|Balik rumah|下班回家|下班回家|வீட்டுக்குச் செல்ல
+Commute to work|Pergi kerja|上班|上班|வேலைக்குச் செல்ல
+Find my car|Cari kereta saya|找车|找車|என் காரைக் கண்டுபிடி
+Highlight turns|Serlahkan belokan|突出显示转弯|醒目標示轉彎|திருப்பங்களைக் காட்டு
+Junction warnings|Amaran simpang|路口提醒|路口提醒|சந்திப்பு எச்சரிக்கைகள்
+Last parking|Lokasi parkir terakhir|上次停车位置|上次停車位置|கடைசியாக நிறுத்திய இடம்
+Learn repeated detours on this phone|Pelajari lencongan berulang pada telefon ini|在本机学习反复偏航的路口|在本機學習反覆偏航的路口|தொடர் பாதை மாற்றங்களை இச்சாதனத்தில் கற்றுக்கொள்
+Level, zone or bay|Tingkat, zon atau petak|楼层、区域或车位|樓層、區域或車位|தளம், பகுதி அல்லது இடம்
+No saved parking location|Tiada lokasi parkir disimpan|暂无停车记录|尚無停車紀錄|நிறுத்திய இடம் சேமிக்கப்படவில்லை
+Only near Home or Work|Hanya dekat rumah atau tempat kerja|仅在家或公司附近|僅在家或公司附近|வீடு அல்லது வேலைக்கு அருகில் மட்டும்
+Open the map within one hour of the set time. Navigation starts after five seconds.|Buka peta dalam satu jam sebelum atau selepas waktu ditetapkan. Navigasi bermula selepas lima saat.|在设定时间前后一小时内打开地图，五秒后自动导航。|在設定時間前後一小時內開啟地圖，五秒後自動導航。|குறித்த நேரத்திற்கு ஒரு மணி நேரம் முன் அல்லது பின் வரைபடத்தைத் திறக்கவும். வழிகாட்டல் ஐந்து நொடிகளில் தொடங்கும்.
+Prefer usual routes|Utamakan laluan biasa|优先常用路线|優先常用路線|வழக்கமான பாதையை முன்னுரிமைப்படுத்து
+Remember parking after arrival|Simpan lokasi parkir selepas tiba|抵达后记住停车位置|抵達後記住停車位置|வந்ததும் நிறுத்திய இடத்தை நினைவில் கொள்
+Remind me after a stop|Ingatkan selepas berhenti|停车再起步时提醒|停車再起步時提醒|நின்று புறப்படும்போது நினைவூட்டு
+Set Home and Work in Saved places.|Tetapkan Rumah dan Kerja di Tempat disimpan.|请在已保存地点中设置家和公司。|請在已儲存地點中設定家和公司。|சேமித்த இடங்களில் வீடும் பணியிடமும் அமைக்கவும்.
+Show on map|Lihat pada peta|在地图上查看|在地圖上查看|வரைபடத்தில் காட்டு
+Skip today|Langkau hari ini|今天跳过|今天略過|இன்று தவிர்
+Smart commute|Ulang-alik pintar|智能通勤|智慧通勤|திறன் பயணம்
+Smart guidance|Panduan pintar|智能导航|智慧導航|திறன் வழிகாட்டல்
+Speed-based prompts|Arahan mengikut kelajuan|按车速播报|依車速播報|வேகத்திற்கு ஏற்ப அறிவிப்புகள்
+System reminders|Peringatan sistem|系统提醒|系統提醒|கணினி நினைவூட்டல்கள்
+Turn history cleared|Sejarah belokan dipadam|已清除转弯记录|已清除轉彎紀錄|திருப்ப வரலாறு அழிக்கப்பட்டது
+U-turn|Pusingan U|掉头|迴轉|யூ திருப்பம்
+Roundabout|Bulatan|环岛|交通圈|வட்டச் சந்திப்பு
+Straight|Terus|直行|直行|நேராக
+Slight left|Kiri sedikit|稍向左|稍向左|சற்று இடது
+Slight right|Kanan sedikit|稍向右|稍向右|சற்று வலது
+Sharp left|Kiri tajam|向左急转|向左急轉|கூரிய இடது
+Sharp right|Kanan tajam|向右急转|向右急轉|கூரிய வலது
+Keep left|Kekal kiri|靠左|靠左|இடப்புறம்
+Keep right|Kekal kanan|靠右|靠右|வலப்புறம்
+Merge left|Masuk kiri|向左汇入|向左匯入|இடப்புறம் இணை
+Merge right|Masuk kanan|向右汇入|向右匯入|வலப்புறம் இணை
+Exit left|Keluar kiri|左侧出口|左側出口|இடது வெளியேற்றம்
+Exit right|Keluar kanan|右侧出口|右側出口|வலது வெளியேற்றம்
+Ramp|Susur|匝道|匝道|சாய்வுப்பாதை
+Ramp left|Susur kiri|左侧匝道|左側匝道|இடது சாய்வுப்பாதை
+Ramp right|Susur kanan|右侧匝道|右側匝道|வலது சாய்வுப்பாதை"""
 }

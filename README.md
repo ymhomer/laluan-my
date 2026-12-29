@@ -2,7 +2,7 @@
 
 A personal, non-profit, open-source Android navigation companion for Malaysia. Created and maintained by Alan Tan with AI assistance from ChatGPT and OpenAI Codex.
 
-**Current version:** 0.9.1 Alpha 4 · Build 32 (early testing)
+**Current version:** 0.9.2 Alpha 1 · Build 33 (early testing)
 
 ## Try this build
 
@@ -11,6 +11,16 @@ A personal, non-profit, open-source Android navigation companion for Malaysia. C
 3. After arrival, use **Parking** or continue to a new destination. The flag keeps the original arrival details. Close the information card to keep navigating. Use the red **×** to finish.
 4. Open **Trip history** next to Settings. Search for a destination, open a trip and choose **Route again** or **Export GPX**. Open **Where to?** to resume or discard an unfinished trip.
 5. Use **Settings → Navigation audio → Test voice** to check that a supported voice is installed. Voice selection defaults to the app language.
+
+## Smart driving in Build 33
+
+**Settings → Smart guidance** controls zoom, tilt, the highlighted turn, speed-based voice timing, reminders after a stop and complex junction warnings. The app uses available junction data and the spacing of upcoming turns. An amber warning can appear even if you know the road. Pan to take over the camera and recenter to resume. A missing entrance on the map can affect the result.
+
+**Settings → Smart commute** is off by default. Save Home and Work, allow precise location and choose your workdays. Monday through Friday starts with a 07:00–09:00 window for Work and 16:00–18:00 for Home, using local time. Change the centre times or skip today. The optional proximity check limits departures to 750 m from the other saved place.
+
+Open the idle map in that window. A fresh, precise fix at least 300 m from the target allows a route request even while stationary. Once the preview is ready, you have five seconds to cancel. This countdown operates independently of general route auto-start. Each offer consumes its time slot, even if you cancel. A pending trip or shared destination takes priority. Optional Android notifications are reminders at the centre times and may arrive late. Opening the app is required for navigation.
+
+**Settings → Last parking** is also off by default. Following a drive and final arrival, a minute of stable GPS at rest can save a purple P. Ending guidance while stopped can save a recent stop sooner. Resuming driving clears the previous pin. Tap **Find my car** on the home map or in a commute preview to check the location, adjust the pin, add a parking note or remove it. GPS cannot determine a garage level, and a long stop can be mistaken for parking. Check the pin before relying on it.
 
 ## Returning to the map
 
@@ -29,7 +39,7 @@ If guidance is interrupted, open **Where to? → Resume trip**. Recovery uses th
 - Native Android interface built with Kotlin, Jetpack Compose and Material 3.
 - Interactive MapLibre maps, Malaysian place and address search, map-pin adjustment and routing.
 - Turn-by-turn GPS guidance, voice prompts, route alternatives, intermediate stops, automatic rerouting and route previews.
-- Upcoming-turn map markers, route-specific mapped traffic signals, and junction/roundabout countdowns when road topology and positioning support them.
+- Upcoming-turn map markers, route-specific mapped traffic signals, and a highlighted current turn with mapped roundabout exit numbers.
 - Nearby fuel, EV charging, parking and dining, highway rest areas and official traffic/CCTV information.
 - Home, Work, favorites and recent places, including coordinates and shared map-link imports.
 - Responsive portrait, landscape and split-screen navigation layouts, with independent floating landscape guidance and ETA cards.
@@ -45,7 +55,7 @@ Published APKs appear under [GitHub Releases](https://github.com/ymhomer/laluan-
 
 ## Software updates
 
-If you have Build 30 or earlier, install the signed Build 32 APK over the existing app. Starting with Build 31, **Settings → App updates** and **About → App updates** show the installed version, latest check, release notes and download progress. **About → What's new** works offline. The home map credit and the information icon in guidance open the same attribution page.
+If you have Build 30 or earlier, install the signed Build 33 APK over the existing app. Starting with Build 31, **Settings → App updates** and **About → App updates** show the installed version, latest check, release notes and download progress. **About → What's new** works offline. The home map credit and the information icon in guidance open the same attribution page.
 
 - Automatic checks are enabled by default. Checks contact the public GitHub Releases API while the app is in the foreground on the map, at most once every six hours after a successful check. Failed checks back off for 15 minutes. A manual check is available. Checks send no trip data.
 - An Alpha installation accepts newer Alpha builds. A compatible stable release takes priority, followed by RC, Beta and Alpha. After upgrading, the app excludes lower channels. No channel selector is required.
@@ -56,9 +66,9 @@ If you have Build 30 or earlier, install the signed Build 32 APK over the existi
 ### Publishing an update
 
 1. Increment the Android version code for every build. Match the version and build in PROJECT.json, Gradle, user agents and the first CHANGELOG.md entry. Keep the same signing key outside Git.
-2. Publish a GitHub release from the matching commit. Use a tag such as `v0.9.1-alpha.4`, mark Alpha, Beta and RC as pre-releases and leave that flag clear for stable. Attach **LaluanMY-v0.9.1-alpha.4-build32.apk** for this build. Use the corresponding tag and filename for later builds. Keep one current signed APK per release.
+2. Publish a GitHub release from the matching commit. Use a tag such as `v0.9.2-alpha.1`, mark Alpha, Beta and RC as pre-releases and leave that flag clear for stable. Attach **LaluanMY-v0.9.2-alpha.1-build33.apk** for this build. Use the corresponding tag and filename for later builds. Keep one current signed APK per release.
 3. The app reads the latest 100 public release entries, including pre-releases, and requires the uploaded asset's SHA-256 digest. Drafts and unsigned CI outputs are unsuitable for distribution. The client uses GitHub release data directly.
-4. Run `python3 tests/release_metadata.py path/to/LaluanMY-v0.9.1-alpha.4-build32.apk` with ANDROID_HOME and Build Tools 35.0.0 to audit a local package. The read-only **Audit published APK** workflow also checks published metadata on release, or manually from a matching ref. It saves release.json and Release.md in a workflow artifact. Optionally set the repository variable LALUAN_SIGNER_SHA256 to the public certificate fingerprint to pin the CI signer. The app always checks its own signer.
+4. Run `python3 tests/release_metadata.py path/to/LaluanMY-v0.9.2-alpha.1-build33.apk` with ANDROID_HOME and Build Tools 35.0.0 to audit a local package. The read-only **Audit published APK** workflow also checks published metadata on release, or manually from a matching ref. It saves release.json and Release.md in a workflow artifact. Optionally set the repository variable LALUAN_SIGNER_SHA256 to the public certificate fingerprint to pin the CI signer. The app always checks its own signer.
 
 ## Build from source
 
@@ -68,7 +78,7 @@ Use Android Studio or JDK 17 with Android SDK Platform 36 and Build Tools 35.0.0
 ./gradlew :app:assembleDebug
 ```
 
-The debug APK is generated at `app/build/outputs/apk/debug/app-debug.apk`. On Windows, use `gradlew.bat` in place of `./gradlew`. Debug builds use the local Android debug signing key. The local Build 32 APK uses the existing test signing key. Signing files stay outside the repository. GitHub Actions builds an unsigned release for review.
+The debug APK is generated at `app/build/outputs/apk/debug/app-debug.apk`. On Windows, use `gradlew.bat` in place of `./gradlew`. Debug builds use the local Android debug signing key. The local Build 33 APK uses the existing test signing key. Signing files stay outside the repository. GitHub Actions builds an unsigned release for review.
 
 ## Technology and services
 
@@ -87,6 +97,8 @@ Internet access is required for online search, routing and uncached map data. Th
 ## Privacy
 
 Home, Work, favorites, recent destinations, settings and trip checkpoints are stored on the device. Relevant location coordinates, route requests and search text are sent to configured service providers as needed. Optional data-only service configuration checks can be disabled. Navigation needs location permission and uses an active-trip foreground service. The app observes ordinary audio mode for optional call indications; it does not collect caller identity or phone state. The project does not operate an analytics service.
+
+Commute planning sends the same route request as manual planning. System reminders use local time and can reschedule after restart without background location access. Parking stores one location and note on this phone. Turning parking memory off deletes the pin. Optional turn learning keeps up to 100 approximate junction keys per list on the device, including approach direction and turn type. Repeated deviations can include intentional detours. Use **Smart guidance → Clear turn history** to delete both lists.
 
 While navigating, the app saves an active trace in private storage about every 20 seconds and at lifecycle or itinerary changes. Recovery may lose the last unsaved fixes. After process death, guidance needs a fresh position and online route calculation. Time spent with the process stopped is excluded from the recovered elapsed time. A new trip replaces the unfinished one. Only the latest 100 saved trips are kept.
 

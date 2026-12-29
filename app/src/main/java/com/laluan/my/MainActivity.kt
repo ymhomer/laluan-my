@@ -103,7 +103,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var calls:CallMonitor
     private lateinit var updates:ComponentUpdates
     private val software by lazy { AppUpdates.get(application) }
-    private fun updateAllowed()=currentMode=="Map" && !guidance && !routeBusy &&
+    private fun updateAllowed()=!commutePending && commuting==null && currentMode=="Map" && !guidance && !routeBusy &&
         !recovering && !resumeGuidance && !restoreGuidancePending && arrivalSummary==null
     private fun productLink(url:String) {
         // These fixed HTTPS links open outside the traffic-camera WebView.
@@ -130,7 +130,25 @@ class MainActivity : ComponentActivity() {
     private var screenResumed by mutableStateOf(false)
     private var restoreGuidancePending=false
     private var restorePreviewPending=false
-    private var lastDrivingZoom=16
+    private val roadCamera=RoadCamera()
+    private val prompts=TurnPrompts()
+    private var risk=JunctionRisk()
+    private var turnTitle by mutableStateOf("")
+    private var caution by mutableStateOf("")
+    private var approaching:String?=null
+    private var approachAt=0L
+    private val missedThisTrip=mutableSetOf<String>()
+    private fun recordDiversion(){
+        val key=approaching?:return
+        if(!option("learnTurns",false) || lastValidFixAt-approachAt !in 0..15000L || !missedThisTrip.add(key))return
+        val seen=settings.getStringSet("turnSeen",emptySet()).orEmpty()
+        val repeated=settings.getStringSet("turnRepeated",emptySet()).orEmpty()
+        settings.edit{
+            putStringSet("turnSeen",(seen+key).takeLastKeys())
+            if(key in seen)putStringSet("turnRepeated",(repeated+key).takeLastKeys())
+        }
+    }
+    private fun Set<String>.takeLastKeys()=toList().takeLast(100).toSet()
     private data class RetainedTrip(
         val mode:String,val destination:Place,val stops:List<Place>,val options:List<RouteOption>,
         val optionIndex:Int,val progress:Double,val origin:GeoPoint?,val originAccuracy:Float,
@@ -238,6 +256,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun undoArrival(){
+        if(provisional)storeParking(null)
+        provisional=false;lastStopped=null;park.gap()
         liveSummary=false
         val original=originalDestination
         val reroute=parkingDestination!=null
@@ -758,12 +778,16 @@ class MainActivity : ComponentActivity() {
         val place=pinPlace?:return
         val adjusted=place.copy(point=map.currentPoint())
         pinPlace=null;pinNearbyOpen=false;pinNearbyGeneration++
-        if(assignPlace!=null){setSavedPlace(assignPlace!!,adjusted)}
+        if(place.kind=="Parked"){
+            parked?.let{storeParking(it.copy(point=map.currentPoint(),approximate=false))}
+            showMode("Map")
+        }else if(assignPlace!=null){setSavedPlace(assignPlace!!,adjusted)}
         else if(favoriteEdit!=null){val old=favoriteEdit!!;favorites=favorites.map{if(samePlace(it,old))adjusted else it};writePlaces("favorites",favorites);favoriteEdit=null;showMode("Navigation")}
         else {selectDestination(adjusted,true)}
     }
     private fun refreshMarkers(){
         val entries=mutableListOf<Pair<String,Place>>()
+        parked?.let{entries.add("park" to carPlace(it))}
         home?.let{entries.add("home" to it)};work?.let{entries.add("work" to it)}
         favorites.forEach{entries.add("favorite" to it)};recent.take(5).forEach{entries.add("recent" to it)}
         val unique=entries.filter{it.second.point!=null}.distinctBy{it.second.point}
@@ -1208,7 +1232,218 @@ class MainActivity : ComponentActivity() {
         resumePreview=true
         calculateRoute(destination)
     }
-    private fun cancelCountdown(){countdownAllowed=false;countdown=null}
+    private val settings by lazy { getPreferences(MODE_PRIVATE) }
+    private var preferenceRevision by mutableIntStateOf(0)
+    private fun option(key:String,default:Boolean=true)=settings.getBoolean(key,default)
+    private fun setOption(key:String,value:Boolean){
+        pref(key,value)
+        preferenceRevision++
+        if(key=="commute" || key=="notifyTrip"){
+            CommuteReminder.clear(this)
+            CommuteReminder.scheduleNext(this)
+        }
+    }
+    private var commutePending by mutableStateOf(false)
+    private var commuting by mutableStateOf<Commute?>(null)
+    private var returningToCar by mutableStateOf<Place?>(null)
+    private var launchShared=false
+    private fun idleMap()=currentMode=="Map" && !guidance && !routeBusy && !recovering &&
+        !resumeGuidance && !restoreGuidancePending && !restorePreviewPending && savedTrip==null &&
+        arrivalSummary==null && selected==null && markerSelected==null && !quickMenu && quickPanel==null &&
+        sourceView==null && !historyOpen && sharedPending==null && !shareBusy && shareError.isBlank() &&
+        !changeOpen && !searchBusy && !launchShared && !routeStepsOpen && !manualOrigin && assignPlace==null
+
+    private fun commuteGps()=checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED &&
+        freshLocation() && gpsAccuracy in 0f..40f && SystemClock.elapsedRealtime()-gpsFixAt<=15000
+    private fun considerCommute(){
+        if(!idleMap() || !option("commute",false) || home?.point==null || work?.point==null ||
+            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED)return
+        val now=java.time.LocalDateTime.now()
+        val slot=settings.schedule().current(now)?:return
+        returningToCar=null
+        if(slot.slot==settings.getString("usedSlot",null) || settings.getString("skipDay",null)==now.toLocalDate().toString())return
+        commutePending=true
+        if(!commuteGps())requestLocation()
+    }
+    @Composable private fun CommuteEffect(){
+        LaunchedEffect(commutePending,screenResumed){
+            if(!commutePending || !screenResumed)return@LaunchedEffect
+            val until=SystemClock.elapsedRealtime()+25000
+            while(commutePending && screenResumed && idleMap() && SystemClock.elapsedRealtime()<until){
+                if(hasWindowFocus() && commuteGps()){
+                    val trip=settings.schedule().eligible(java.time.LocalDateTime.now(),home?.point,work?.point,
+                        gpsLocation,option("nearCommute",false),settings.getString("skipDay",null),settings.getString("usedSlot",null))
+                    if(trip!=null && option("commute",false) && idleMap()){
+                        val place=if(trip.work)work else home
+                        if(place!=null){
+                            settings.edit{putString("usedSlot",trip.slot)}
+                            CommuteReminder.clear(this@MainActivity)
+                            selectDestination(place,true,option("commuteUsual"))
+                            commuting=trip
+                        }
+                    }
+                    break
+                }
+                delay(250)
+            }
+            commutePending=false
+        }
+    }
+    override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean{
+        if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN)commutePending=false
+        return super.dispatchTouchEvent(event)
+    }
+
+    private val park=ParkDetector()
+    private data class Parking(val point:GeoPoint,val at:Long,val note:String="",val approximate:Boolean=false)
+    private var parked by mutableStateOf<Parking?>(null)
+    private var provisional=false
+    private var parkingSuppressed=false
+    private var lastStopped:Pair<Long,GeoPoint>?=null
+    private fun readParking():Parking?=runCatching{
+        val json=JSONObject(settings.getString("lastParking",null)?:return null)
+        Parking(GeoPoint(json.getDouble("lat"),json.getDouble("lon")),json.getLong("at"),json.optString("note"),
+            json.optBoolean("approx")).takeIf{it.point.valid}
+    }.getOrNull()
+    private fun storeParking(pin:Parking?){
+        parked=pin
+        settings.edit{
+            if(pin==null)remove("lastParking") else putString("lastParking",JSONObject()
+                .put("lat",pin.point.lat).put("lon",pin.point.lon).put("at",pin.at)
+                .put("note",pin.note).put("approx",pin.approximate).toString())
+        }
+        refreshMarkers()
+    }
+    private fun trackParking(p:GeoPoint,fix:Location){
+        if(!option("rememberCar",false))return
+        val speed=fix.speed.toDouble().takeIf{fix.hasSpeed()}
+        val arrived=arrivalMark!=null && viaStop==null && queuedStops.isEmpty()
+        val candidate=park.sample(p,lastValidFixAt,speed,fix.accuracy.toDouble(),arrived)
+        if(park.departed){
+            if(parked!=null)storeParking(null)
+            provisional=false;parkingSuppressed=false;lastStopped=null
+        }
+        if(!arrived || parkingSuppressed || !park.drove)return
+        if(speed!=null && speed in 0.0..0.75 && fix.accuracy<=18)lastStopped=lastValidFixAt to p
+        else if(speed!=null && speed>1.2)lastStopped=null
+        if(candidate!=null && (!provisional || parked?.point?.let{distance(it,candidate)>.025}==true)){
+            storeParking(Parking(candidate,System.currentTimeMillis()))
+            provisional=true
+        }
+    }
+    private fun finishParking(){
+        if(!option("rememberCar",false) || parkingSuppressed || arrivalMark==null || provisional)return
+        if(lastGuidanceLocation?.let{it.hasSpeed() && it.speed>.75f}==true)return
+        val stop=lastStopped?:return
+        val age=SystemClock.elapsedRealtime()-stop.first
+        if(age in 0..60000L)storeParking(Parking(stop.second,System.currentTimeMillis()-age,approximate=age>5000 || gpsAccuracy>18))
+    }
+    private fun carPlace(pin:Parking)=Place(tr("Last parking"),pin.point,pin.note,"Parked")
+    private fun locateCar(pin:Parking){
+        closePanels()
+        map.focus(pin.point,18)
+        panel("Last parking",false)
+        if(hasLocationPermission() && !freshLocation())requestLocation()
+    }
+
+    @Composable private fun SmartSettings(page:String){
+        val revision=preferenceRevision
+        when(page){
+            "Smart guidance"->{
+                SmartSwitch("smartZoom",tr("Adaptive zoom"))
+                SmartSwitch("smartAngle",tr("Adaptive tilt"))
+                SmartSwitch("turnHighlight",tr("Highlight turns"))
+                SmartSwitch("adaptiveVoice",tr("Speed-based prompts"))
+                SmartSwitch("restartVoice",tr("Remind me after a stop"))
+                SmartSwitch("junctionAlert",tr("Junction warnings"))
+                SmartSwitch("learnTurns",tr("Learn repeated detours on this phone"),false)
+                TextButton(onClick={
+                    settings.edit{remove("turnSeen");remove("turnRepeated")}
+                    approaching=null;missedThisTrip.clear();toast(tr("Turn history cleared"))
+                }){Text(tr("Clear turn history"))}
+            }
+            "Smart commute"->{
+                SmartSwitch("commute",tr("Auto-start commute"),false)
+                Text(tr("Open the map within one hour of the set time. Navigation starts after five seconds."))
+                if(home?.point==null || work?.point==null)Text(tr("Set Home and Work in Saved places."))
+                val schedule=remember(revision){settings.schedule()}
+                listOf("morning" to schedule.morning,"evening" to schedule.evening).forEach{(key,time)->
+                    ActionRow(Icons.Default.Edit,if(key=="morning")tr("Commute to work") else tr("Commute home"),
+                        "%02d:%02d".format(Locale.ROOT,time/60,time%60)){
+                        android.app.TimePickerDialog(this@MainActivity,{_,hour,minute->
+                            val other=if(key=="morning")schedule.evening else schedule.morning
+                            if(abs(hour*60+minute-other) in 121..1319){
+                                settings.edit{putInt(key,hour*60+minute)}
+                                preferenceRevision++;CommuteReminder.scheduleNext(this@MainActivity)
+                            }else toast(tr("Choose times over two hours apart"))
+                        },time/60,time%60,true).show()
+                    }
+                }
+                val locale=Locale.forLanguageTag(uiLanguage())
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                    java.time.DayOfWeek.values().forEach{day->
+                        val bit=1 shl day.ordinal
+                        FilterChip(selected=schedule.days and bit!=0,onClick={
+                            settings.edit{putInt("days",schedule.days xor bit)}
+                            preferenceRevision++;CommuteReminder.scheduleNext(this@MainActivity)
+                        },label={Text(day.getDisplayName(java.time.format.TextStyle.SHORT,locale))})
+                    }
+                }
+                SmartSwitch("nearCommute",tr("Only near Home or Work"),false)
+                SmartSwitch("commuteUsual",tr("Prefer usual routes"))
+                ToggleRow(tr("System reminders"),option("notifyTrip",false)){
+                    if(it && android.os.Build.VERSION.SDK_INT>=33 &&
+                       checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
+                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),73)
+                    }else setOption("notifyTrip",it)
+                }
+                val today=java.time.LocalDate.now().toString()
+                ToggleRow(tr("Skip today"),settings.getString("skipDay",null)==today){
+                    settings.edit{putString("skipDay",if(it)today else null)}
+                    preferenceRevision++;CommuteReminder.clear(this@MainActivity)
+                }
+            }
+            "Last parking"->{
+                SmartSwitch("rememberCar",tr("Remember parking after arrival"),false)
+                val pin=parked
+                if(pin==null)Text(tr("No saved parking location"))
+                else{
+                    Text(java.text.DateFormat.getDateTimeInstance().format(Date(pin.at)))
+                    if(pin.approximate)Text(tr("Approximate position"))
+                    gpsLocation?.takeIf{freshLocation()}?.let{p->
+                        Text((distance(p,pin.point)*1000).roundToInt().toString()+" m  ·  "+heading(p,pin.point).roundToInt()+"°")
+                    }
+                    if(currentMode=="Map"){
+                        Row{
+                            TextButton(onClick={closePanels();map.focus(pin.point,18)}){Text(tr("Show on map"))}
+                            TextButton(onClick={closePanels();beginPin(carPlace(pin),"Map")}){Text(tr("Adjust pin"))}
+                        }
+                    }
+                    var note by remember(pin){mutableStateOf(pin.note)}
+                    OutlinedTextField(note,{note=it.take(120)},label={Text(tr("Level, zone or bay"))},singleLine=true,modifier=Modifier.fillMaxWidth())
+                    Row{
+                        TextButton(enabled=note!=pin.note,onClick={storeParking(pin.copy(note=note.trim()))}){Text(tr("Save"))}
+                        TextButton(onClick={storeParking(null);parkingSuppressed=true;provisional=false;lastStopped=null}){Text(tr("Remove"))}
+                    }
+                }
+                returningToCar?.let{place->Button(onClick={returningToCar=null;selectDestination(place,true)}){Text(tr("Continue")+" · "+place.name,maxLines=1)}}
+            }
+        }
+    }
+    @Composable private fun SmartSwitch(key:String,label:String,default:Boolean=true){
+        val enabled=remember(preferenceRevision){option(key,default)}
+        ToggleRow(label,enabled){
+            setOption(key,it)
+            if(key=="rememberCar" && !it){
+                park.reset();lastStopped=null;provisional=false;storeParking(null)
+            }
+        }
+    }
+
+    private fun cancelCountdown(){
+        if(commuting!=null && currentMode=="Navigation")resumePreview=true
+        commutePending=false;commuting=null;countdownAllowed=false;countdown=null
+    }
 
     private enum class NavAlert(val title:String,val detail:String,val tint:Long){
         NONE("","",0xFF13464B), GPS_WEAK("GPS","Waiting for precise GPS",0xFF85550D),
@@ -1231,7 +1466,7 @@ class MainActivity : ComponentActivity() {
     private var signalPoints=emptyList<Pair<Long,GeoPoint>>()
     private var routeSignalNodeIds=emptySet<Long>()
     private var fixedExit by mutableStateOf(0)
-    private var junctionRemaining by mutableStateOf<Int?>(null)
+
     private var insideRoundabout by mutableStateOf(false)
     private var signalStatus by mutableStateOf("")
     private var nextSignal by mutableStateOf<Double?>(null)
@@ -1262,7 +1497,7 @@ class MainActivity : ComponentActivity() {
 
     private var spokenManeuver = -1.0
     private var spokenStage = 0
-    private var lastCameraZoomAt = 0L
+
     private val instructionDistance=Label()
     private val etaLabel=Label()
     private var course: Float? = null
@@ -1321,7 +1556,7 @@ class MainActivity : ComponentActivity() {
     private var routeOriginApproximate by mutableStateOf(false)
     private var bestLocation: Location? = null
     private var searchDraft by mutableStateOf("")
-    private data class Maneuver(val atKm:Double,val instruction:String,val symbol:String,val road:String,val point:GeoPoint?,val countdown:JunctionCountdown?=null,val exit:Int=0,val exitPoint:GeoPoint?=null,val type:String="",val ref:String="",val sign:String="",val roadExit:String="",val lanes:List<LaneHint> = emptyList())
+    private data class Maneuver(val atKm:Double,val instruction:String,val symbol:String,val road:String,val point:GeoPoint?,val junction:JunctionContext?=null,val exit:Int=0,val exitPoint:GeoPoint?=null,val type:String="",val ref:String="",val sign:String="",val roadExit:String="",val lanes:List<LaneHint> = emptyList())
     private var maneuvers:List<Maneuver> = emptyList()
     private var routeLengthKm by mutableStateOf(0.0)
     private var routeDurationSeconds by mutableStateOf(0.0)
@@ -1441,7 +1676,10 @@ class MainActivity : ComponentActivity() {
         callStatusEnabled=getPreferences(MODE_PRIVATE).getBoolean("callStatus",true)
         audioMode=getPreferences(MODE_PRIVATE).getString("audioMode","Reduce media volume")?:"Reduce media volume"
         applyComponents()
-        map.onPersonalMarker={id->if(currentMode=="Map" && arrivalSummary==null && !historyOpen)markerSelected=markerLookup[id]}
+        map.onPersonalMarker={id->if(currentMode=="Map" && arrivalSummary==null && !historyOpen){
+            val place=markerLookup[id]
+            if(place?.kind=="Parked")parked?.let(::locateCar) else markerSelected=place
+        }}
         val cm=getSystemService(ConnectivityManager::class.java)
         val callback=object:ConnectivityManager.NetworkCallback(){
             override fun onAvailable(network:Network){handler.post{
@@ -1477,6 +1715,8 @@ class MainActivity : ComponentActivity() {
         autoStart=getPreferences(MODE_PRIVATE).getBoolean("autoStart",true)
         avoidTolls=getPreferences(MODE_PRIVATE).getBoolean("avoidTolls",false);avoidHighways=getPreferences(MODE_PRIVATE).getBoolean("avoidHighways",false)
         voiceVolume=getPreferences(MODE_PRIVATE).getFloat("voiceVolume",1f)
+        parked=readParking()
+        if(option("notifyTrip",false))CommuteReminder.scheduleNext(this)
         home=readPlaces("Home").firstOrNull();work=readPlaces("Work").firstOrNull()
         favorites=readPlaces("favorites");recent=readPlaces("recent")
         val trip=readPlaces("trip");savedTrip=trip.firstOrNull();savedStop=trip.getOrNull(1);savedQueuedStops=trip.drop(2);refreshMarkers()
@@ -1490,6 +1730,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         if(hasLocationPermission() && !restoreGuidancePending && !restorePreviewPending)handler.post{requestLocation()}
+        launchShared=intent?.action==Intent.ACTION_VIEW || intent?.action==Intent.ACTION_SEND
         handler.post{handleLaunchIntent(intent)}
     }
 
@@ -1689,13 +1930,16 @@ class MainActivity : ComponentActivity() {
                 if(currentMode=="Navigation" && searchDraft.trim()==term && selected==null)searchPlaces(term)
             }
         }
-        LaunchedEffect(mode,autoStart,countdownAllowed,routeStepsOpen,quickPanel){
-            if(mode=="RoutePreview" && autoStart && countdownAllowed && !routeStepsOpen && quickPanel==null && !manualOrigin && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED && freshLocation() && gpsAccuracy<=40){
+        CommuteEffect()
+        LaunchedEffect(mode,autoStart,countdownAllowed,routeStepsOpen,quickPanel,screenResumed,commuting){
+            fun valid()=screenResumed && hasWindowFocus() && countdownAllowed && freshLocation() && gpsAccuracy<=40 &&
+                (commuting==null || settings.schedule().current(java.time.LocalDateTime.now())==commuting)
+            if(mode=="RoutePreview" && (autoStart || commuting!=null) && valid() && !routeStepsOpen && quickPanel==null && !manualOrigin && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED && freshLocation() && gpsAccuracy<=40){
                 for(i in 5 downTo 1){
-                    if(!countdownAllowed || !freshLocation() || gpsAccuracy>40)break
+                    if(!valid() || routeStepsOpen || quickPanel!=null){countdown=null;break}
                     countdown=i;delay(1000)
                 }
-                if(countdown==1 && countdownAllowed && freshLocation() && gpsAccuracy<=40 && currentMode=="RoutePreview")startGuidance()
+                if(countdown==1 && valid() && currentMode=="RoutePreview" && !routeStepsOpen && quickPanel==null)startGuidance()
                 countdown=null
             }
         }
@@ -1961,6 +2205,7 @@ class MainActivity : ComponentActivity() {
                 listOf("Home" to home,"Work" to work).forEach{(label,place)->if(place!=null)Surface(shape=RoundedCornerShape(28.dp),shadowElevation=3.dp,color=MaterialTheme.colorScheme.surface,modifier=Modifier.clickable{selectDestination(place,true)}){
                     Row(Modifier.padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){Icon(if(label=="Home")Icons.Default.Home else Icons.Default.Place,null);Spacer(Modifier.width(8.dp));Text(tr(label))}
                 }}
+                parked?.let{pin->AssistChip(onClick={locateCar(pin)},label={Text(tr("Find my car"))})}
                 if(savedTrip!=null)AssistChip(onClick={resumeTrip()},leadingIcon={Icon(Icons.Default.PlayArrow,null)},label={Text(tr("Resume"))})
             }
             val interactions=remember{androidx.compose.foundation.interaction.MutableInteractionSource()}
@@ -1993,14 +2238,15 @@ class MainActivity : ComponentActivity() {
             Column(Modifier.heightIn(max=cardMaxHeight).verticalScroll(rememberScrollState()).padding(12.dp)){
                 Text(place.name,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
                 if(place.detail.isNotBlank())Text(place.detail,style=MaterialTheme.typography.bodyMedium,maxLines=3)
-                if(pinPartial)Text("Exact address not found · verify destination on map",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelMedium)
+                if(place.kind=="Parked")Text(tr("Adjust pin"))
+                else if(pinPartial)Text("Exact address not found · verify destination on map",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelMedium)
                 else if(place.kind=="Road"||place.kind=="Area")Text("Approximate road or area location · position the pin at your destination",color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
                 else Text(listOf(place.kind,"Move map to adjust pin").filter{it.isNotBlank()}.joinToString(" · "),style=MaterialTheme.typography.labelMedium)
                 Text("${number(map.center.lat,6)}, ${number(map.center.lon,6)}",style=MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
-                    if(assignPlace==null && favoriteEdit==null)IconButton(onClick={favorite(place.copy(point=map.currentPoint()))}){Icon(if(favorites.any{samePlace(it,place)})Icons.Default.Star else Icons.Default.Add,"Save favorite")}
-                    TextButton(onClick={pinNearbyOpen=true;searchNearbyPins()}){Text("Nearby places")}
-                    Button(onClick={confirmPin()},modifier=Modifier.weight(1f),enabled=map.status.isBlank()){Text(assignPlace?.let{"Save $it"}?:if(favoriteEdit!=null)"Save" else "Route")}
+                    if(place.kind!="Parked" && assignPlace==null && favoriteEdit==null)IconButton(onClick={favorite(place.copy(point=map.currentPoint()))}){Icon(if(favorites.any{samePlace(it,place)})Icons.Default.Star else Icons.Default.Add,"Save favorite")}
+                    if(place.kind!="Parked")TextButton(onClick={pinNearbyOpen=true;searchNearbyPins()}){Text("Nearby places")}
+                    Button(onClick={confirmPin()},modifier=Modifier.weight(1f),enabled=map.status.isBlank()){Text(assignPlace?.let{"Save $it"}?:if(favoriteEdit!=null || place.kind=="Parked")tr("Save") else tr("Route"))}
                 }
             }
         }
@@ -2068,10 +2314,20 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun PreviewActions(compact:Boolean){
         HorizontalDivider()
+        commuting?.let{trip->
+            Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.padding(horizontal=12.dp)){
+                Text(if(trip.work)tr("Commute to work") else tr("Commute home"),Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
+                parked?.let{pin->TextButton(onClick={
+                    returningToCar=selected;discardTrip();showMode("Map");locateCar(pin)
+                }){Text(tr("Find my car"))}}
+            }
+        }
         Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
-            if(countdown!=null)TextButton(onClick={cancelCountdown()}){Text(tr("Pause"))}
+            if(commuting!=null)TextButton(onClick={discardTrip();showMode("Map")}){Text(tr("Cancel"))}
+            else if(countdown!=null)TextButton(onClick={cancelCountdown()}){Text(tr("Pause"))}
             Button(onClick={cancelCountdown();startGuidance()},modifier=Modifier.weight(1f).heightIn(min=48.dp),shapes=ButtonDefaults.shapes()){
-                Icon(Icons.Default.PlayArrow,null,Modifier.size(19.dp));Spacer(Modifier.width(6.dp));Text(tr("Start navigation")+(countdown?.let{" ($it)"}?:""),maxLines=1,style=MaterialTheme.typography.labelLarge)
+                Icon(Icons.Default.PlayArrow,null,Modifier.size(19.dp));Spacer(Modifier.width(6.dp));Text(tr("Start navigation"),maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false),style=MaterialTheme.typography.labelLarge)
+                countdown?.let{Text("  ($it)",maxLines=1,fontWeight=FontWeight.Bold)}
             }
         }
     }
@@ -2201,20 +2457,22 @@ class MainActivity : ComponentActivity() {
                 if(alert==NavAlert.NONE){
                     Row(verticalAlignment=Alignment.CenterVertically){
                         ManeuverBadge(turnIcon.text,fixedExit,if(compact)46.dp else 54.dp)
-                        junctionRemaining?.let{count->
-                            val pulse=if(insideRoundabout){val value by rememberInfiniteTransition(label="roundabout").animateFloat(.67f,1f,infiniteRepeatable(tween(850),RepeatMode.Reverse),label="exit count");value}else 1f
-                            Surface(Modifier.padding(start=4.dp).size(if(compact)32.dp else 38.dp).alpha(pulse),shape=androidx.compose.foundation.shape.CircleShape,color=if(insideRoundabout)ComposeColor(0xFFFFCD65)else ComposeColor.White.copy(alpha=.18f),contentColor=if(insideRoundabout)ComposeColor(0xFF493000)else ComposeColor.White){Box(contentAlignment=Alignment.Center){Text("$count",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)}}
-                        }
-                        Column(Modifier.weight(1f).padding(start=7.dp)){
-                            Text(tr(instructionDistance.text),style=if(compact)MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold,maxLines=1)
-                            Text(Language.instruction(uiLanguage(),guidanceLabel.text),style=if(compact)MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,maxLines=if(compact)2 else 3,overflow=TextOverflow.Ellipsis)
-                        }
+                        val title=turnTitle.ifEmpty{Language.instruction(uiLanguage(),guidanceLabel.text)}
+                        Text(title,Modifier.weight(1f).padding(horizontal=8.dp),
+                            style=if(compact || title.length>13)MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                            fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                        Text(tr(instructionDistance.text),Modifier.widthIn(max=112.dp),
+                            style=if(compact)MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                            fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
                         if(calls.active){val pulse by rememberInfiniteTransition(label="call").animateFloat(.45f,1f,infiniteRepeatable(tween(900),RepeatMode.Reverse),label="call lamp");Icon(Icons.Default.Call,if(calls.state==CallMonitor.State.RINGING)"Incoming call" else "Call in progress",Modifier.size(20.dp).alpha(if(calls.state==CallMonitor.State.RINGING)pulse else 1f))}
+                    }
+                    if(caution.isNotBlank())Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(8.dp),color=ComposeColor(0xFFFFD569),contentColor=ComposeColor(0xFF392800)){
+                        Text(caution,Modifier.padding(horizontal=9.dp,vertical=3.dp),style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.Bold)
                     }
                     if(roadReference.isNotBlank()||roadExit.isNotBlank()||roadDestination.isNotBlank()){
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically){
                             if(roadReference.isNotBlank())Surface(shape=RoundedCornerShape(7.dp),color=ComposeColor(0xFFFFD569),contentColor=ComposeColor(0xFF352600)){Text(roadReference,Modifier.widthIn(max=100.dp).padding(horizontal=6.dp,vertical=3.dp),style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)}
-                            if(roadExit.isNotBlank())Surface(shape=RoundedCornerShape(7.dp),color=ComposeColor.White,contentColor=ComposeColor(0xFF15464B)){Text("Exit $roadExit",Modifier.widthIn(max=105.dp).padding(horizontal=6.dp,vertical=3.dp),style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)}
+                            if(roadExit.isNotBlank())Surface(shape=RoundedCornerShape(7.dp),color=ComposeColor.White,contentColor=ComposeColor(0xFF15464B)){Text(tr("Exit")+" "+roadExit,Modifier.widthIn(max=105.dp).padding(horizontal=6.dp,vertical=3.dp),style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)}
                             if(roadDestination.isNotBlank())Text(tr(roadDestination),Modifier.weight(1f),style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
                         }
                     }
@@ -2739,6 +2997,9 @@ class MainActivity : ComponentActivity() {
         Page{
             SectionTitle(tr("Navigation"))
             ActionGroup{
+                ActionRow(Icons.Default.Settings,tr("Smart guidance")){panel("Smart guidance")}
+                ActionRow(Icons.Default.Home,tr("Smart commute")){panel("Smart commute")}
+                ActionRow(Icons.Default.Place,tr("Last parking"),parked?.note.orEmpty()){panel("Last parking")}
                 ActionRow(Icons.Default.Place,tr("Route preferences")){panel("Route preferences")}
                 ActionRow(Icons.Default.Notifications,tr("Navigation audio"),tr(voiceMode.label)+" · "+tr(audioMode)){panel("Navigation audio")}
                 ActionRow(Icons.Default.LocationOn,tr("Along-route facilities")){panel("Along-route facilities")}
@@ -2771,6 +3032,7 @@ class MainActivity : ComponentActivity() {
     private fun PreferencePage(page:String){
         Page{
             when(page){
+                "Smart guidance","Smart commute","Last parking"->SmartSettings(page)
                 "Sound effects"->{
                     ToggleRow(tr("Sound effects"),effects){effects=it;pref("effects",it);if(!it)cues.stop()}
                     Text(tr("Effects volume")+" · "+(cueVolume*100).roundToInt()+"%")
@@ -3087,7 +3349,7 @@ class MainActivity : ComponentActivity() {
         val access=choice?.access
         val distance=if(access==null)0.0 else access.km-progress
         val turning=maneuvers.any{it.atKm-routeProgress in -.015.. .22 &&
-            (it.countdown!=null || it.type in listOf("turn","roundabout","rotary","off ramp","fork","merge","end of road"))}
+            (it.junction!=null || it.type.lowercase(Locale.ROOT) in listOf("turn","roundabout","rotary","off ramp","fork","merge","end of road"))}
         fuelHint=if(choice!=null && access!=null && distance in .005..2.0 && !turning && gpsAccuracy<=25)
             FuelHint(choice.place.name,access,choice.detour?:0,fuelDistance(distance)) else null
     }
@@ -3319,14 +3581,14 @@ class MainActivity : ComponentActivity() {
 
     private fun resetRouteResult(){routeOptions=emptyList();activeOption=0;routeDetails=emptyList();nextSignal=null;map.setSignals(emptyList(),emptyList());map.setManeuvers(emptyList());routeSignalNodeIds=emptySet();clearJunctionHint();pendingRoute=null;routeGeneration++;routeBusy=false;routeSummary="";maneuvers=emptyList();routeLengthKm=0.0;routeDurationSeconds=0.0;map.route=emptyList();map.remainingRoute=null;map.guidancePosition=null;map.routeUncertain=false;map.approach=null;tracker=null;travelSteps=emptyList();trackedKm=0.0;trackedFixAt=0L;map.renderRoute()}
     private fun clearRoute(){searchMap=false;cancelCountdown();stopAtKm=null;stopEstimate="";resetRouteResult();if(!manualOrigin)routeOrigin=null;selected=null;map.destination=null;map.renderRoute()}
-    private fun selectDestination(place: Place, calculate: Boolean=false) {
+    private fun selectDestination(place: Place, calculate: Boolean=false,preferUsual:Boolean=true) {
         showSummary(null)
         if(assignPlace!=null && place.point!=null){beginPin(place);return}
-        markerSelected=null;closePanels();cancelCountdown();resumePreview=false;if(currentMode!="Navigation"){manualOrigin=false;routeOrigin=null;routeUsesGps=false};viaStop=null;queuedStops=emptyList();stopArrived=false
+        returningToCar=null;markerSelected=null;closePanels();cancelCountdown();resumePreview=false;if(currentMode!="Navigation"){manualOrigin=false;routeOrigin=null;routeUsesGps=false};viaStop=null;queuedStops=emptyList();stopArrived=false
         if(!manualOrigin){routeOrigin=null;sharedOriginName=null}
         searchDraft=place.name;searchQuery=place.name;searchResults=emptyList();searchStatus="";searchGeneration++;searchBusy=false
         selected=place;resetRouteResult();map.destination=place.point;map.renderRoute();hideKeyboard();showMode("Navigation")
-        if(calculate && place.point!=null)calculateRoute(place)
+        if(calculate && place.point!=null)calculateRoute(place,preferUsual=preferUsual)
     }
     private fun searchPlaces(query: String,detailed:Boolean=false,force:Boolean=false) {
         val term=query.trim();if(term.isBlank())return
@@ -3509,7 +3771,7 @@ class MainActivity : ComponentActivity() {
         gpsFixAt=location.elapsedRealtimeNanos/1_000_000L
         gpsAccuracy=location.accuracy
         map.gps=p
-        if(sharedRoute==null && arrivalSummary==null && map.route.isEmpty() && !manualOrigin && currentMode!="AdjustPin" && currentMode!="Navigation")map.focus(p,14) else map.renderRoute()
+        if(sharedRoute==null && arrivalSummary==null && quickPanel!="Last parking" && map.route.isEmpty() && !manualOrigin && currentMode!="AdjustPin" && currentMode!="Navigation")map.focus(p,14) else map.renderRoute()
         locationLabel.text="Location acquired · ±${location.accuracy.toInt()} m"
         val waiting=pendingRoute
         pendingRoute=null
@@ -3520,6 +3782,7 @@ class MainActivity : ComponentActivity() {
     private fun finishLocation(){locationListener?.let{(getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(it)};locationListener=null;pendingLocation=false;bestLocation=null}
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<String>,grantResults:IntArray){
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        if(requestCode==73)setOption("notifyTrip",grantResults.firstOrNull()==PackageManager.PERMISSION_GRANTED)
         if(requestCode==3 && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED)resumeTrip()
         if(requestCode==1){
             if(hasLocationPermission())requestLocation() else locationFailed("Location permission declined. Enable location to calculate a route.")
@@ -3664,21 +3927,20 @@ class MainActivity : ComponentActivity() {
                 val left=direction.contains("left",true) || roundabout
                 val turn=direction.contains("left",true)||direction.contains("right",true)
                 val approach=sideEntrancePositions(previousJunctions,previousStart,accumulatedKm,left)
-                val countdown=when{
+                val junction=when{
                     roundabout->{
                         val nextType=steps.optJSONObject(si+1)?.optJSONObject("maneuver")?.optString("type")
                         val exitKm=(accumulatedKm+metres/1000).takeIf{nextType in listOf("exit roundabout","exit rotary")}
-                        val exits=exitKm?.let{sideEntrancePositions(junctions,accumulatedKm,it,true)}
-                        JunctionCountdown(accumulatedKm,approach.takeIf{previousJunctions.isNotEmpty()},exit,exitKm,exits?.takeIf{it.size==exit-1 && junctions.isNotEmpty()})
+                        JunctionContext(accumulatedKm,approach,exitKm)
                     }
-                    turn && type.lowercase(Locale.ROOT) in listOf("turn","end of road","fork","off ramp","on ramp") && previousJunctions.isNotEmpty()->JunctionCountdown(accumulatedKm,approach)
+                    turn && type.lowercase(Locale.ROOT) in listOf("turn","end of road","fork","off ramp","on ramp") && previousJunctions.isNotEmpty()->JunctionContext(accumulatedKm,approach)
                     else->null
                 }
                 details.add(StepDetail(instruction,symbol,if(metres>=1000)number(metres/1000,1)+" km" else "${metres.roundToInt()} m",point,accumulatedKm))
                 val lanes=step.optJSONArray("intersections")?.optJSONObject(0)?.optJSONArray("lanes")?.let{array->
                     (0 until array.length()).mapNotNull{index->val lane=array.optJSONObject(index)?:return@mapNotNull null;val indications=lane.optJSONArray("indications")?:return@mapNotNull null;LaneHint((0 until indications.length()).map{indications.optString(it)}.takeIf{values->values.all{it in listOf("left","right","slight left","slight right","sharp left","sharp right","straight","uturn")}}?.map{turnSymbol("turn",it)}?.distinct().orEmpty(),lane.optBoolean("valid",false))}
                 }.orEmpty()
-                if(!type.equals("Depart",true))turns.add(Maneuver(accumulatedKm,instruction,symbol,name,point,countdown,if(roundabout)exit else 0,if(roundabout)step.optJSONObject("geometry")?.optJSONArray("coordinates")?.let{coords->coords.optJSONArray(coords.length()-1)?.let{GeoPoint(it.optDouble(1),it.optDouble(0))}} else null,type,step.optString("ref"),step.optString("destinations"),step.optString("exits"),lanes.takeIf{list->list.isNotEmpty()&&list.any{it.valid}&&list.all{it.arrows.isNotEmpty()}}.orEmpty()))
+                if(!type.equals("Depart",true))turns.add(Maneuver(accumulatedKm,instruction,symbol,name,point,junction,if(roundabout)exit else 0,if(roundabout)step.optJSONObject("geometry")?.optJSONArray("coordinates")?.let{coords->coords.optJSONArray(coords.length()-1)?.let{GeoPoint(it.optDouble(1),it.optDouble(0))}} else null,type,step.optString("ref"),step.optString("destinations"),step.optString("exits"),lanes.takeIf{list->list.isNotEmpty()&&list.any{it.valid}&&list.all{it.arrows.isNotEmpty()}}.orEmpty()))
                 previousStart=accumulatedKm;previousJunctions=junctions
                 accumulatedKm+=metres/1000
                 times.add(TravelStep(accumulatedKm,metres/1000,step.getDouble("duration").coerceAtLeast(0.0)))
@@ -3713,11 +3975,11 @@ class MainActivity : ComponentActivity() {
         stopEstimate=option.stopKm?.let{"${number(it,1)} km to stop"}?:""
         detourSummary=directRemainingKm?.let{"Detour: %+.1f km".format(Locale.US,km-it)+(directRemainingSeconds?.let{baseline->" · %+.0f min".format(Locale.US,(seconds-baseline)/60)}?:"")}?:""
         routeSummary="${number(km,1)} km by road · ${(seconds/60).roundToInt().coerceAtLeast(1)} min est. (no live traffic)"
-        maneuvers=option.turns;routeSignalNodeIds=option.signalNodeIds;clearJunctionHint();map.setSignals(emptyList(),emptyList());map.setManeuvers(emptyList());routeLengthKm=km;routeDurationSeconds=seconds;travelSteps=option.times
+        approaching=null;maneuvers=option.turns;routeSignalNodeIds=option.signalNodeIds;clearJunctionHint();map.setSignals(emptyList(),emptyList());map.setManeuvers(emptyList());routeLengthKm=km;routeDurationSeconds=seconds;travelSteps=option.times
         legProgress=0f
-        previewCandidates=maneuvers.filter{it.type.lowercase(Locale.ROOT) !in listOf("exit roundabout","exit rotary") && it.symbol in previewSymbols}.map{UpcomingTurn(it.atKm,it.countdown?.exitKm?:it.atKm,it.symbol,it.exit)}
+        previewCandidates=maneuvers.filter{it.type.lowercase(Locale.ROOT) !in listOf("exit roundabout","exit rotary") && it.symbol in previewSymbols}.map{UpcomingTurn(it.atKm,it.junction?.exitKm?:it.atKm,it.symbol,it.exit)}
         routeMarkers=maneuvers.flatMap{turn->
-            listOfNotNull(turn.point?.let{turn.atKm to MapManeuver(it,turn.symbol,turn.exit)},turn.exitPoint?.takeIf{it.lat.isFinite()&&it.lon.isFinite()}?.let{p->turn.countdown?.exitKm?.let{it to MapManeuver(p,"⟳",turn.exit)}})
+            listOfNotNull(turn.point?.let{turn.atKm to MapManeuver(it,turn.symbol,turn.exit)},turn.exitPoint?.takeIf{it.lat.isFinite()&&it.lon.isFinite()}?.let{p->turn.junction?.exitKm?.let{it to MapManeuver(p,"⟳",turn.exit)}})
         }.filter{it.second.symbol in previewSymbols}.sortedBy{it.first}
         tracker=RouteProgress(option.path);trackedKm=0.0;trackedFixAt=0L
         map.route=option.path;map.remainingRoute=null;map.routeUncertain=false;map.destination=selected?.point;map.approach=null
@@ -3745,7 +4007,7 @@ class MainActivity : ComponentActivity() {
         return options
     }
 
-    private fun calculateRoute(place: Place, forGuidance: Boolean = false) {
+    private fun calculateRoute(place: Place, forGuidance: Boolean = false,preferUsual:Boolean=true) {
         val end=place.point ?: return
         val stops=(listOfNotNull(viaStop)+queuedStops).mapNotNull{it.point}
         val trackedBeforeReroute=trace.distanceKm
@@ -3774,7 +4036,7 @@ class MainActivity : ComponentActivity() {
                 fix.accuracy, SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos,
                 fix.bearingAccuracyDegrees.takeIf { fix.hasBearingAccuracy() }, stops.size)
         }.orEmpty() else ""
-        val habitKey=if(!forGuidance && stops.isEmpty() && !manualOrigin)
+        val habitKey=if(!forGuidance && stops.isEmpty() && !manualOrigin && preferUsual)
             savedKey(place)?.takeIf(::learningEnabled) else null
         val generation=++routeGeneration
         if(forGuidance){
@@ -3916,11 +4178,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun speakManeuver(maneuver:Maneuver,distanceKm:Double){
-        if(spokenManeuver!=maneuver.atKm){spokenManeuver=maneuver.atKm;spokenStage=0}
-        val stage=when{distanceKm<=.025->3;distanceKm<=.10->2;distanceKm<=.35->1;else->0}
-        if(stage>spokenStage){
+        if(spokenManeuver!=maneuver.atKm){spokenManeuver=maneuver.atKm;spokenStage=0;prompts.reset()}
+        val speed=lastGuidanceLocation?.takeIf{it.hasSpeed()}?.speed?.toDouble()
+        val restart=prompts.sample(lastValidFixAt,distanceKm*1000,speed,gpsAccuracy<=20)
+        val stage=prompts.stage(distanceKm*1000,option("adaptiveVoice"),risk.complex)
+        if(stage>spokenStage || (restart && option("restartVoice") && maneuver.symbol in previewSymbols)){
             val message=if(stage==3)maneuver.instruction else "In ${(distanceKm*1000/10).roundToInt()*10} metres, ${maneuver.instruction}"
-            if(say(message))spokenStage=stage else if(stage==3 && voiceMode==GuidanceMode.ALERTS){cue(Cue.TURN);spokenStage=stage}
+            if(say(message))spokenStage=max(spokenStage,stage) else if(stage==3 && voiceMode==GuidanceMode.ALERTS){cue(Cue.TURN);spokenStage=stage}
         }
     }
     private fun requestGuidanceRoute(){
@@ -3944,13 +4208,16 @@ class MainActivity : ComponentActivity() {
         val now=SystemClock.elapsedRealtime()
         val speed=if(location.hasSpeed())location.speed else 0f
         val stepDistanceKm=if(guidanceReady && !passedDestination)upcomingManeuverDistance() else Double.MAX_VALUE
-        val desired=when{speed>22f && stepDistanceKm>.5->15;stepDistanceKm<.25 && speed<14f->17;else->16}
-        if(initial || now-lastCameraZoomAt>5000L){lastCameraZoomAt=now;lastDrivingZoom=desired}
-        map.courseBearing=course;map.followDriving(point,course,lastDrivingZoom)
+        val metres=stepDistanceKm*1000
+        if(initial)roadCamera.reset()
+        val lens=roadCamera.aim(now,speed.toDouble(),metres,risk,location.accuracy.toDouble(),
+            arrivalMark!=null && parkingDestination==null,option("smartZoom"),option("smartAngle"),map.fitLimit(point.lat,metres))
+        map.courseBearing=course;map.followDriving(point,course,lens)
     }
     private fun upcomingManeuverDistance():Double{
         val geometry=tracker?.lengthKm?:return Double.MAX_VALUE
         val progress=if(geometry>0)trackedKm/geometry*routeLengthKm else 0.0
+        maneuvers.firstOrNull{it.junction?.inside(progress)==true}?.junction?.exitKm?.let{return max(0.0,it-progress)}
         return maneuvers.firstOrNull{it.atKm>=progress-.012}?.let{(it.atKm-progress).coerceAtLeast(0.0)}?: Double.MAX_VALUE
     }
     private fun startCompass(){
@@ -3994,10 +4261,12 @@ class MainActivity : ComponentActivity() {
             trace.savedKey=selected?.let(::savedKey)?.takeIf{learningEnabled(it) && viaStop==null && queuedStops.isEmpty()}
             tripStartedAt=SystemClock.elapsedRealtime();tripTravelledKm=0.0;tripLastPosition=null}
         cancelCountdown();routeStepsOpen=false;quickPanel=null;finishLocation();stopGuidance();guidancePanel();showMode("Guidance");guidance=true
+        CommuteReminder.clear(this)
+        provisional=false;parkingSuppressed=false;lastStopped=null
         if(!restoring){toolsRevealed=true;cues.reset();cue(Cue.START)}
         if(callStatusEnabled)calls.refresh()
         selected?.let{recent=(listOf(it)+recent.filterNot{old->samePlace(it,old)}).take(30);writePlaces("recent",recent)};checkpoint()
-        initVoice();spokenManeuver=-1.0;spokenStage=0;lastCameraZoomAt=0L;lastDrivingZoom=16
+        initVoice();spokenManeuver=-1.0;spokenStage=0;roadCamera.reset();approaching=null;missedThisTrip.clear();park.reset(restoring && tripTravelledKm>.1)
         resumeGuidance=false
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         lastValidFixAt=SystemClock.elapsedRealtime()
@@ -4028,7 +4297,7 @@ class MainActivity : ComponentActivity() {
         val fixAge=SystemClock.elapsedRealtimeNanos()-location.elapsedRealtimeNanos
         if(!guidance)return
         if(!location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy !in 0f..40f || fixAge !in 0L..15_000_000_000L){
-            trace.gap();markerGate.reset();clearJunctionHint();fuelHint=null;map.setManeuvers(emptyList())
+            trace.gap();park.gap();prompts.interrupt();markerGate.reset();clearJunctionHint();fuelHint=null;map.setManeuvers(emptyList())
             navAlert=if(fixAge !in 0L..15_000_000_000L)NavAlert.GPS_LOST else NavAlert.GPS_WEAK
             updateSignals()
             nearDestination=viaStop==null && queuedStops.isEmpty() && selected?.point?.let{
@@ -4056,6 +4325,7 @@ class MainActivity : ComponentActivity() {
         if(navAlert==NavAlert.GPS_WEAK || navAlert==NavAlert.GPS_LOST)navAlert=if(routeBusy)NavAlert.REROUTING else if(!guidanceReady && guidanceRequested)NavAlert.NETWORK else NavAlert.CHECK_ROAD
         fetchSignals(p)
         gpsLocation=p;gpsFixAt=lastValidFixAt;gpsAccuracy=location.accuracy;map.gps=p;lastGuidanceLocation=location
+        if(!replay)trackParking(p,location)
         speedChip.text=if(location.hasSpeed())"${(location.speed*3.6f).roundToInt()} km/h" else "— km/h"
         locationLabel.text="GPS · ±${location.accuracy.toInt()} m"
         map.guidancePosition=p
@@ -4130,6 +4400,7 @@ class MainActivity : ComponentActivity() {
             guidanceDistance.text="Waiting for route position"
             if(offRouteSamples>=confirmations && location.hasSpeed() && location.speed>1.5f &&
                 !routeBusy && now-lastRerouteAt>8_000L){
+                if(!replay && location.accuracy<=15 && arrivalMark==null && guidanceJoined)recordDiversion()
                 lastRerouteAt=now
                 requestGuidanceRoute()
             }
@@ -4141,7 +4412,6 @@ class MainActivity : ComponentActivity() {
         legProgress=if(activeTracker.lengthKm>0)(trackedKm/activeTracker.lengthKm).toFloat().coerceIn(0f,1f) else 1f
         updateSignals()
         if(projection.distanceKm<=.025)map.guidancePosition=projection.point
-        if(guidanceFollow)followCamera(location) else map.renderRoute()
         val routeProgress=if(activeTracker.lengthKm>0) trackedKm/activeTracker.lengthKm*routeLengthKm else 0.0
         val remainingKm=(routeLengthKm-routeProgress).coerceAtLeast(0.0)
         val estimatedSeconds=if(travelSteps.isNotEmpty())RouteProgress.remainingSeconds(routeProgress,travelSteps)
@@ -4160,6 +4430,7 @@ class MainActivity : ComponentActivity() {
             val secondsToStop=(estimatedSeconds-RouteProgress.remainingSeconds(km,travelSteps)).coerceAtLeast(0.0)
             stopEstimate="${ceil(secondsToStop/60).toInt()} min · ${number(left,1)} km to stop"
             if(viaStop!=null && left<.07 && snappedStop?.let{distance(p,it)<.12}==true){
+                if(guidanceFollow)followCamera(location) else map.renderRoute()
                 stopArrived=true;undoPlan=null;trace.stops.add(p);checkpoint();clearJunctionHint();map.setManeuvers(emptyList());navAlert=NavAlert.NONE;instructionDistance.text="Arrived at stop";guidanceLabel.text=viaStop?.name.orEmpty();followingInstruction.text="";etaLabel.text="—";guidanceDistance.text="Ready to continue";if(!say("Arrived at your stop"))cue(Cue.STOP);return
             }
         }
@@ -4168,11 +4439,10 @@ class MainActivity : ComponentActivity() {
         etaLabel.text=eta;guidanceDistance.text="$minutes min  ·  ${number(remainingKm,1)} km"
         val upcomingMarkers=routeMarkers.asSequence().dropWhile{it.first<routeProgress+.012}
             .takeWhile{it.first<=routeProgress+2.5}.take(3).map{it.second}.toList()
-        map.setManeuvers(upcomingMarkers)
-        val next=maneuvers.firstOrNull{it.countdown?.inside(routeProgress)==true} ?: maneuvers.firstOrNull{it.atKm>=routeProgress-.012}
+        val next=maneuvers.firstOrNull{it.junction?.inside(routeProgress)==true} ?: maneuvers.firstOrNull{it.atKm>=routeProgress-.012}
         when{
             remainingKm<.035 && distance(p,map.route.last())<.06->{
-                fixedExit=0;junctionRemaining=null;insideRoundabout=false;turnPreviews=emptyList();roadReference="";roadExit="";laneHints=emptyList();roadDestination=selected?.point?.let{destinationSide(map.route,it)}?.let{"Destination on the ${it.lowercase()}"}.orEmpty()
+                fixedExit=0;turnTitle="";caution="";risk=JunctionRisk();prompts.interrupt();insideRoundabout=false;turnPreviews=emptyList();roadReference="";roadExit="";laneHints=emptyList();roadDestination=selected?.point?.let{destinationSide(map.route,it)}?.let{"Destination on the ${it.lowercase()}"}.orEmpty()
                 map.setManeuvers(emptyList());turnIcon.text="◆";instructionDistance.text="Arriving";guidanceLabel.text=selected?.name ?: "Near destination";stopArrived=false;followingInstruction.text=""
                 nearDestination=viaStop==null && queuedStops.isEmpty()
                 arrivalConfirmed=nearDestination && arrivalConfirmation.update(lastValidFixAt,remainingKm,distance(p,map.route.last()),selected?.point?.let{distance(p,it)}?:Double.MAX_VALUE,location.accuracy,location.speed.takeIf{location.hasSpeed()})
@@ -4181,26 +4451,52 @@ class MainActivity : ComponentActivity() {
             }
             next!=null->{
                 arrivalConfirmation.reset()
-                val hint=next.countdown
+                val hint=next.junction
                 insideRoundabout=hint?.inside(routeProgress)==true
                 fixedExit=next.exit
-                junctionRemaining=hint?.remaining(routeProgress,location.accuracy)
+
                 val d=((if(insideRoundabout)hint?.exitKm?:next.atKm else next.atKm)-routeProgress).coerceAtLeast(0.0)
                 turnIcon.text=next.symbol
                 instructionDistance.text=if(d>=1)"${number(d,1)} km" else if(d<.015)"Now" else "${(d*1000).roundToInt()} m"
                 guidanceLabel.text=next.instruction
-                val boundary=next.countdown?.exitKm?:next.atKm
+                val boundary=next.junction?.exitKm?:next.atKm
                 turnPreviews=previewTurns(previewCandidates,boundary,routeProgress)
-                roadReference=next.ref;roadDestination=next.sign;roadExit=next.roadExit
+                turnTitle=tr(if(next.symbol=="◆" && d>.15)"Straight" else visualTurn(next.type,next.symbol,next.exit))
+                val target=(if(insideRoundabout)boundary else next.atKm)*activeTracker.lengthKm/routeLengthKm.coerceAtLeast(.001)
+                val point=if(insideRoundabout)next.exitPoint?.takeIf{it.valid}?:next.point else next.point
+                val primary=point?.takeIf{d<=2.5 && next.symbol in previewSymbols}?.let{MapManeuver(it,next.symbol,next.exit)}
+                val key=primary?.takeIf{option("learnTurns",false) && d<=.5}?.let{
+                    val from=activeTracker.highlight(max(0.0,target-.06),target).firstOrNull()?:return@let null
+                    missedKey(it.point,heading(from,it.point),it.symbol)
+                }
+                if(!replay && key!=null && d<=.07 && location.accuracy<=15){
+                    approaching=key;approachAt=lastValidFixAt
+                }
+                val learned=key!=null && settings.getStringSet("turnRepeated",emptySet()).orEmpty().contains(key)
+                val gap=previewCandidates.firstOrNull{it.atKm>boundary+.005}?.atKm?.minus(boundary)
+                risk=if(primary==null)JunctionRisk() else junctionRisk(hint?.approach,next.atKm,gap,
+                    next.type.lowercase(Locale.ROOT) in listOf("off ramp","fork","merge"),learned)
+                val near=d<=max(.12,location.speed*.008)
+                val bright=primary!=null && option("turnHighlight") && near && location.accuracy<=20
+                val path=if(bright)activeTracker.highlight(max(trackedKm,target-.045),target+.05) else emptyList()
+                map.setManeuvers(upcomingMarkers,primary,if(bright)1.08f else if(d<.45).92f else .72f,bright,path)
+                caution=when{
+                    !option("junctionAlert") || !risk.complex || location.accuracy>20 || d>max(.16,location.speed*.012)->""
+                    risk.learned->tr("Check this turn")
+                    risk.dense->tr("Close turns ahead")
+                    else->tr("Check the junction")
+                }
+                roadReference=next.ref;roadDestination=next.sign.ifBlank{next.road.takeUnless{it==next.ref}.orEmpty()};roadExit=next.roadExit
                 laneHints=next.lanes.takeIf{d<=.65 && !insideRoundabout}.orEmpty()
                 followingInstruction.text=""
                 speakManeuver(next,d)
             }
-            else->{clearJunctionHint();turnIcon.text="↑";instructionDistance.text="Continue";guidanceLabel.text="Following planned route";followingInstruction.text=""}
+            else->{clearJunctionHint();map.setManeuvers(emptyList());turnIcon.text="↑";instructionDistance.text="Continue";guidanceLabel.text="Following planned route";followingInstruction.text=""}
         }
+        if(guidanceFollow)followCamera(location) else map.renderRoute()
     }
 
-    private fun clearJunctionHint(){fixedExit=0;junctionRemaining=null;insideRoundabout=false;turnPreviews=emptyList();roadReference="";roadDestination="";roadExit="";laneHints=emptyList();arrivalConfirmation.reset();arrivalConfirmed=false;nearDestination=false}
+    private fun clearJunctionHint(){fixedExit=0;turnTitle="";caution="";risk=JunctionRisk();prompts.interrupt();insideRoundabout=false;turnPreviews=emptyList();roadReference="";roadDestination="";roadExit="";laneHints=emptyList();arrivalConfirmation.reset();arrivalConfirmed=false;nearDestination=false}
     private fun resetArrival(){markerGate.reset();arrivalConfirmation.reset();arrivalConfirmed=false;nearDestination=false}
 
     private fun stopGuidance(){
@@ -4249,6 +4545,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun completeTrip(arrived:Boolean,show:Boolean=true) {
+        if(option("commute",false))settings.schedule().current(java.time.LocalDateTime.now())?.let{trip->
+            settings.edit{putString("usedSlot",trip.slot)}
+            CommuteReminder.clear(this)
+        }
+        finishParking()
         val finish=gpsLocation?.takeIf{freshLocation() && gpsAccuracy<=40}
         val trip=if(currentMode=="Guidance" || guidance || resumeGuidance) trace.summary(selected?.name.orEmpty(),
             ((SystemClock.elapsedRealtime()-tripStartedAt)/1000).coerceAtLeast(0),arrived,finish)
@@ -4319,7 +4620,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onWindowFocusChanged(hasFocus:Boolean){
         super.onWindowFocusChanged(hasFocus)
-        if(hasFocus)refreshWindowBounds()
+        if(hasFocus)refreshWindowBounds() else cancelCountdown()
     }
     override fun onConfigurationChanged(newConfig:Configuration){
         super.onConfigurationChanged(newConfig)
@@ -4335,6 +4636,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause(){
         screenResumed=false
         map.pause()
+        launchShared=false
         cancelCountdown()
         if(guidance)checkpoint()
         super.onPause()
@@ -4343,6 +4645,7 @@ class MainActivity : ComponentActivity() {
         super.onResume();foregroundVisible=true
         software.trip(currentMode=="Guidance")
         screenResumed=true
+        considerCommute()
         refreshWindowBounds()
         if(currentMode=="Guidance")toolsRevealed=true
         updateTheme()
@@ -4357,6 +4660,8 @@ class MainActivity : ComponentActivity() {
         else if(restorePreviewPending){restorePreviewPending=false;resumePreview=true;selected?.let{calculateRoute(it)}}
     }
     private fun handleLaunchIntent(intent:Intent?){
+        launchShared=intent?.action==Intent.ACTION_VIEW || intent?.action==Intent.ACTION_SEND
+        if(launchShared){cancelCountdown();returningToCar=null}
         if(intent?.action=="com.laluan.my.END_TRIP")intent.action=null
         else consumeSharedIntent(intent)
     }

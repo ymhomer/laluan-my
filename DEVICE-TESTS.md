@@ -1,6 +1,21 @@
 # Laluan MY device acceptance plan
 
-Build 32 is an alpha. This document lists checks to run on Android. All rows begin unverified. Use a parked car, a passenger, an emulator or a controlled GPS replay for interactions. Record Android version, device, app version, locale, display size and provider status with each result. Avoid real home or work locations in shared test evidence.
+Build 33 is an alpha. This document lists checks to run on Android. All rows begin unverified. Use a parked car, a passenger, an emulator or a controlled GPS replay for interactions. Record Android version, device, app version, locale, display size and provider status with each result. Avoid real home or work locations in shared test evidence.
+
+## Build 33 smart driving
+
+| Check | Expected outcome |
+| --- | --- |
+| Upgrade from Build 32 with an unfinished trip and saved places | Keep the trip and places. Commute, reminders, turn learning and parking start disabled. |
+| Enable commute with both places, then cold-start at 08:00 on a weekday while stationary | A fresh precise fix away from Work allows the route preview. Cancel within five seconds. Reopen the app and check the same slot stays quiet. |
+| Change times and workdays, skip a day, open at 17:00, test near-only and distant origins | Check direction and daily suppression. Try an overnight schedule. Overlapping time windows must be rejected. |
+| Open a shared location, touch the map while GPS is pending, lose focus while routing or switch apps during countdown | No surprise auto-start or replacement of the shared location. Check manual navigation remains available. |
+| Allow or decline system notifications. Change the phone clock, reboot and test a reminder during guidance | Notifications remain optional, never start GPS or navigation, and stay quiet during an active trip. |
+| Follow consecutive turns, a roundabout and a signed exit in portrait, landscape and split screen | Check direction and distance, road labels, lane visibility and marker placement. Only real exit numbers appear. Check the primary marker and vehicle remain in frame. |
+| Stop for five seconds within 10–80 m of a turn, then accelerate. Repeat on the same approach with poor GPS, muted speech and a call | At most one restart reminder per turn, only with reliable samples. Check the standard audio rules. |
+| Turn learning on, leave the same approach on two trips, return, then clear history | Check the warning, opposite-direction isolation and removal. Manual itinerary changes alone never train a warning. |
+| Wait at a stop before arrival, pass the destination, stop a minute, move again and finish while parked | No intermediate stop pin. Keep navigation live after arrival. Check the provisional pin, departure clearing and the final parked position. |
+| Reopen during commute, choose Find my car, adjust the pin, save a level, relaunch and remove it | The countdown stops. Verify persistence, manual continuation and deletion. Try weak GPS in a covered parking area. |
 
 ## Build 32 foreground recovery
 

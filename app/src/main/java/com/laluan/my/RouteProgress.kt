@@ -64,6 +64,15 @@ internal class RouteProgress(private val points: List<GeoPoint>) {
             else null
         }.sortedBy{it.second}
 
+    /** Clip the final segment too, including long sparse motorway segments. */
+    fun highlight(from:Double,to:Double):List<GeoPoint> {
+        if(to<=from || from>=lengthKm)return emptyList()
+        val section=remainingPath(from.coerceAtLeast(0.0),to-from.coerceAtLeast(0.0))
+        if(to>=lengthKm || section.size<2)return section
+        val end=remainingPath(to,0.0).first()
+        return section.dropLast(1)+end
+    }
+
     fun remainingPath(progressKm: Double, horizonKm: Double = Double.POSITIVE_INFINITY): List<GeoPoint> {
         val position = progressKm.coerceIn(0.0,lengthKm)
         val index = cumulative.binarySearch(position).let {
