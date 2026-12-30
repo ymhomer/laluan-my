@@ -1,0 +1,91 @@
+name: Publish signed Alpha 2 Build 37
+on:
+  push:
+    branches: ['release-publish/build-37']
+    paths: ['.github/workflows/publish-build-37.yml']
+permissions:
+  contents: write
+concurrency: publish-laluan-build-37
+jobs:
+  publish:
+    if: github.repository == 'ymhomer/laluan-my' && github.ref == 'refs/heads/release-publish/build-37'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify signed APK, upload to draft, verify asset and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import base64, hashlib, json, pathlib, subprocess
+          repo = "ymhomer/laluan-my"
+          base = "repos/" + repo + "/"
+          tag = "v0.9.3-alpha.2"
+          source = "fb26c156fa72333eefb8d456566b68e68d5c40ad"
+          asset = "LaluanMY-v0.9.3-alpha.2-build37.apk"
+          digest = "65402ea944ea270b7693d3295db23b7288f4bb2194dca81397867fd1e7c0a0b4"
+          parts = ["b7ce4b32745de713dc4fead15eb9bea9ce44fb4c", "c4faf06f07d336c7a14febaae587e6b0e08c9e75", "f872aa63e1414cf284ac8ccbc626736578b9bc3f", "0d49ca36dbb6a36e986744c52fa9c67e682ed8a9", "ae33863f0420261f88c3d510a7972b20a4369035", "12b61d9a70972854b7e97afdad099969829861c9", "a261d3a6c4e92482575c8000883ececfe2d6a29b", "181b11ca6396af1cbb19762abd7456749f7b14c6", "8e3df274374a88e18cb4948bf3adf5369f695086", "168777bad4ef132c4e708fc048184d018de0dae5", "60105aeec95afe043bcea5a48017ad30d68c3237"]
+          notes = "### Live information and guidance\n\n- See the local forecast by period. Expand sources, timestamps, LATAR rates or preferences when needed. Refreshes use the current clock to avoid false expiry immediately after a response. District matches and water alerts remain approximate.\n- Trip briefing shows available conditions for up to five seconds without delaying navigation. Skip it, or adjust it in Navigation alerts. Smart commute shares its countdown. Optional spoken briefings yield to guidance.\n- The ETA toll indicator now requires a nearby mapped plaza or gantry on the route. Paid road markings remain in preview. Camera distances use a matched device or the directed enforcement endpoint. Map coverage varies. Check posted signs.\n- Review incorrect information from a saved trip. Only the previewed category, build and relevant map identifiers are offered to the share sheet. Map identifiers can reveal individual locations.\n\n### Updates and links\n\n- Open **Settings \u2192 About \u2192 App updates** for APKs, cumulative signed data patches and advanced service settings. The Settings badge is inset. Supported web links open inside the app with back, share, retry and external browser actions.\n- Install Build 37 as a complete APK. It can then apply **P001** from this release. The patch narrows road matching to 10 m, uses lead distances of 750 m for toll plazas and 500 m for mapped cameras, and uses a teal forecast card. Guidance can run without the patch.\n- Future supported upgrades can reconstruct a verified APK from a smaller signed difference file. Android installation still requires user action. Patches cannot execute code.\n\n### Testing\n\nThe local release build, lint, synthetic guidance suite, signed patch lifecycle replay and APK reconstruction passed. Android device and road testing are pending.\n\n### Installation\n\n**Download only the APK below.** Keep the other assets on GitHub for the built-in updater. Build 36 requires the full APK for this upgrade. Open Settings \u2192 About \u2192 App updates to check P001.\n\nInstall **LaluanMY-v0.9.3-alpha.2-build37.apk** on Android 8.0 or later. Keep the existing installation to retain your data. The app checks for later updates from Build 31 onward.\n\nSHA-256\n\n    65402ea944ea270b7693d3295db23b7288f4bb2194dca81397867fd1e7c0a0b4"
+
+          def api(endpoint, method="GET", data=None):
+              args = ["gh","api",base+endpoint,"-X",method]
+              if data is not None:
+                  args.extend(["--input","-"])
+              return json.loads(subprocess.check_output(args, input=json.dumps(data).encode() if data else None))
+
+          def validate(asset_info):
+              assert asset_info["state"] == "uploaded" and asset_info["name"] == asset
+              assert asset_info["size"] == 40583189 and asset_info["digest"] == "sha256:" + digest
+
+          def sha(data):
+              return hashlib.sha256(data).hexdigest()
+
+          assert api("git/commits/"+source)["tree"]["sha"] == "980f5b0aaa73daae5d230f4c98d693a8f15ea856"
+          assert api("git/ref/heads/release-source/build-37")["object"]["sha"] == source
+          assert not any(r["tag_name"]==tag for r in api("releases?per_page=100"))
+          assert not api("git/matching-refs/tags/"+tag)
+          print("Source verified. Reading signed Build 36 and the binary patch.", flush=True)
+          subprocess.run(["gh","release","download","v0.9.3-alpha.1","-R",repo,"-p","LaluanMY-v0.9.3-alpha.1-build36.apk","-O","previous.apk"],check=True)
+          old = pathlib.Path("previous.apk").read_bytes()
+          assert sha(old)=="6108faae58988aaf8b6b469a2c89378a624ad7b0bb61c59304ca2e11615a72cf"
+          patch = b"".join(base64.b64decode(api("git/blobs/"+p)["content"]) for p in parts)
+          assert sha(patch)=="bb737efdc3f0a7bbcac643e41631f2f5dc5a8853ae5afb88e3da4040e3b680c5"
+          plan,changed = patch.split(b"\n",1)
+          apk = b"".join((old,changed)[i][offset:offset+n] for i,offset,n in json.loads(plan))
+          assert len(apk)==40583189 and sha(apk)==digest
+          pathlib.Path(asset).write_bytes(apk)
+          tools = sorted(pathlib.Path(__import__("os").environ["ANDROID_HOME"],"build-tools").glob("*/apksigner"))
+          def signer(file):
+              output = subprocess.check_output([tools[-1],"verify","--print-certs",file],text=True)
+              return [line for line in output.splitlines() if "certificate SHA-256 digest:" in line]
+          previous = signer("previous.apk")
+          assert len(previous)==1 and signer(asset)==previous
+          print("APK matches Build 37 and has the Build 36 signer. Preparing draft.", flush=True)
+          assert api("git/ref/heads/main")["object"]["sha"] == source
+          small = {'update.json': 'ewogICJzY2hlbWEiOiAxLAogICJ0YWciOiAidjAuOS4zLWFscGhhLjIiLAogICJhcHAiOiAiY29tLmxhbHVhbi5teSIsCiAgInBhdGNoIjogewogICAgIm51bWJlciI6IDEsCiAgICAibW9kZSI6ICJjdW11bGF0aXZlIiwKICAgICJmaWxlIjogIkxhbHVhbk1ZLVAwMDEubG1wYXRjaCIsCiAgICAidHJhY2siOiAiQUxQSEEiLAogICAgIm1pbkJ1aWxkIjogMzcsCiAgICAibWF4QnVpbGQiOiAzNywKICAgICJzaXplIjogMjU5LAogICAgInNoYTI1NiI6ICIzZmZiMzRmNDkzYzVkNGNjOTEwNjZiODkyOTZlNjVlMzAxMzQ2ZWE4N2QzZWZjY2YwNDllOTA4NTk4M2U3NWNhIgogIH0sCiAgImRlbHRhIjogewogICAgImZyb21CdWlsZCI6IDM2LAogICAgInRhcmdldCI6ICI2NTQwMmVhOTQ0ZWEyNzBiNzY5M2QzMjk1ZGIyM2I3Mjg4ZjRiYjIxOTRkY2E4MTM5Nzg2N2ZkMWU3YzBhMGI0IiwKICAgICJiYXNlIjogIjYxMDhmYWFlNTg5ODhhYWY4YjZiNDY5YTJjODkzNzhhNjI0YWQ3YjBiYjYxYzU5MzA0Y2EyZTExNjE1YTcyY2YiLAogICAgInNoYTI1NiI6ICJiYjczN2VmZGMzZjBhN2JiY2FjNjQzZTQxNjMxZjJmNWRjNWE4ODUzYWU1YWZiODhlM2RhNDA0MGUzYjY4MGM1IiwKICAgICJzaXplIjogNDA5MDMzOAogIH0KfQo=', 'update.sig': 'MEYCIQDD9KbCKq9LlYovJei2PmFYn9LxsOhw0w2x5KYepp9LfwIhAPVxqTLOVpwwwSDAQljWIx6zO1UeDkj0CYqxhMCTfVCp', 'LaluanMY-P001.lmpatch': 'ewogICJudW1iZXIiOiAxLAogICJub3RlIjogIlRpZ2h0ZXIgcm9hZCBtYXRjaGluZywgYSA3NTAgbSBwbGF6YSBhbGVydCBhbmQgYSB0ZWFsIGZvcmVjYXN0IGNhcmQuIiwKICAidG9sbE1ldHJlcyI6IDc1MCwKICAiY2FtZXJhTWV0cmVzIjogNTAwLAogICJ0b2xlcmFuY2UiOiAxMCwKICAicHJldmlld1NlY29uZHMiOiA1LAogICJoaWRkZW4iOiBbXSwKICAicGVyaW9kcyI6ICJzaG93IiwKICAiYWNjZW50IjogInRlYWwiLAogICJsYWJlbHMiOiB7fQp9Cg=='}
+          for name, data in small.items():
+              pathlib.Path(name).write_bytes(base64.b64decode(data))
+          pathlib.Path("build36-to-37.delta").write_bytes(patch)
+          for path in ["tests/audit_patch.py","patches/public.pub"]:
+              dest = pathlib.Path(path)
+              dest.parent.mkdir(exist_ok=True)
+              dest.write_bytes(base64.b64decode(api("contents/"+path+"?ref="+source)["content"]))
+          subprocess.run(["python3","tests/audit_patch.py",".",tag],check=True)
+          expected = {'LaluanMY-P001.lmpatch': 'sha256:3ffb34f493c5d4cc91066b89296e65e301346ea87d3efccf049e9085983e75ca', 'LaluanMY-v0.9.3-alpha.2-build37.apk': 'sha256:65402ea944ea270b7693d3295db23b7288f4bb2194dca81397867fd1e7c0a0b4', 'build36-to-37.delta': 'sha256:bb737efdc3f0a7bbcac643e41631f2f5dc5a8853ae5afb88e3da4040e3b680c5', 'update.json': 'sha256:555df511b96fcb80a55de9a18f4fb5cdc24879c23863288acc7626cf4969e9b9', 'update.sig': 'sha256:6721e14410faee563c7aaf92f36fef791ffe94683913f07f9ad39d7ee7a7340e'}
+          sizes = {'LaluanMY-P001.lmpatch': 259, 'LaluanMY-v0.9.3-alpha.2-build37.apk': 40583189, 'build36-to-37.delta': 4090338, 'update.json': 632, 'update.sig': 72}
+          def verify_files(info):
+              assert {x["name"]:x["size"] for x in info["assets"]}==sizes
+              assert len(info["assets"])==len(expected)
+              assert {x["name"]:x["digest"] for x in info["assets"] if x["state"]=="uploaded"}==expected
+              validate(next(x for x in info["assets"] if x["name"]==asset))
+          release = api("releases","POST",dict(tag_name=tag,target_commitish=source,name="Laluan MY v0.9.3-alpha.2 (Build 37)",draft=True,prerelease=True,make_latest="false",body=notes))
+          endpoint = "releases/" + str(release["id"])
+          assert release["draft"] and not release["assets"]
+          subprocess.run(["gh","release","upload",tag,*expected,"-R",repo],check=True)
+          draft = api(endpoint)
+          assert draft["draft"] and draft["tag_name"]==tag and draft["target_commitish"]==source and draft["prerelease"]
+          verify_files(draft)
+          published = api(endpoint,"PATCH",dict(draft=False,prerelease=True,make_latest="false"))
+          assert published["published_at"] and not published["draft"] and published["prerelease"]
+          verify_files(published)
+          print(published["html_url"])
