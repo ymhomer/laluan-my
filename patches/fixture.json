@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "tag": "patch-b37-p001",
+  "app": "com.laluan.my",
+  "patch": {
+    "number": 1,
+    "mode": "cumulative",
+    "file": "LaluanMY-P001.lmpatch",
+    "track": "ALPHA",
+    "minBuild": 37,
+    "maxBuild": 37,
+    "size": 259,
+    "sha256": "3ffb34f493c5d4cc91066b89296e65e301346ea87d3efccf049e9085983e75ca"
+  }
+}

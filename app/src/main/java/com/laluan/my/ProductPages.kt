@@ -28,10 +28,10 @@ internal fun AboutContent(updates:AppUpdates,tr:(String)->String,go:(String)->Un
         Image(painterResource(R.drawable.app_icon),null,Modifier.size(72.dp))
         Spacer(Modifier.height(12.dp))
         Text("Laluan MY",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
-        Text(installed,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(installed+" · "+updates.patches.active.title,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
     ActionGroup {
-        ActionRow(Icons.Default.Refresh,tr("App updates"),if(updates.badge)tr("Update available") else tr("Check for updates")){go("App updates")}
+        ActionRow(Icons.Default.Refresh,tr("App updates"),if(updates.badge || updates.patches.pending!=null)tr("Update available") else tr("Check for updates")){go("App updates")}
         ActionRow(Icons.AutoMirrored.Filled.List,tr("What's new"),tr("Release history")){go("What's new")}
     }
     SectionTitle(tr("Maps & navigation"))

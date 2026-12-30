@@ -33,6 +33,7 @@ internal class AppUpdates private constructor(private val app:Application) {
         @Synchronized fun get(application:Application)=shared ?: AppUpdates(application).also{shared=it}
     }
     private val prefs=app.getSharedPreferences("software", Context.MODE_PRIVATE)
+    val patches=PatchUpdates(prefs)
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private val verifiedDir=File(app.filesDir,"verified-apk")
     private fun apk(r:AppRelease)=File(verifiedDir,r.sha+".apk")
@@ -68,6 +69,8 @@ internal class AppUpdates private constructor(private val app:Application) {
         cleanup=scope.launch(Dispatchers.IO){cleanupUpdates { cleanDownloads(cached) }}
     }
     private fun cleanDownloads(keep:AppRelease?){
+        app.filesDir.listFiles()?.filter{it.name.matches(Regex("diff-[0-9a-f]{64}[.](tmp|part)")) &&
+            (it.name.endsWith(".tmp") || it.name!="diff-"+keep?.sha+".part")}?.forEach{it.delete()}
         verifiedDir.listFiles()?.filter{it.name.matches(Regex("[0-9a-f]{64}[.]apk")) && it!=keep?.let(::apk)}?.forEach{it.delete()}
         app.filesDir.listFiles()?.filter{it.name.matches(Regex("update-[0-9a-f]{64}[.]part[.]apk")) && it!=keep?.let(::partial)}?.forEach{it.delete()}
     }
@@ -93,7 +96,7 @@ internal class AppUpdates private constructor(private val app:Application) {
         prefs.edit{putBoolean("paused",true)}
         task?.cancel()
     }
-    private fun onWifi():Boolean{
+    fun onWifi():Boolean{
         val network=app.getSystemService(ConnectivityManager::class.java) ?: return false
         return network.getNetworkCapabilities(network.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true
     }
@@ -101,11 +104,14 @@ internal class AppUpdates private constructor(private val app:Application) {
         blocked=active
         if(active && downloading)task?.cancel()
     }
+    @Volatile var patchIdle=false
+    private var retryPatch=0L
     fun idle(){
         if(busy || blocked)return
         val now=System.currentTimeMillis()
         refresh()
-        if(automatic && now>=nextAttempt && now-lastCheck !in 0L until 21600000L)check()
+        if(patchIdle && automatic && patches.auto && patches.pending!=null && now>=retryPatch && (!patches.wifi || onWifi()))applyPatch()
+        else if(automatic && now>=nextAttempt && now-lastCheck !in 0L until 21600000L)check()
         else if(automatic && wifiAuto && badge && !paused && !ready && now>=retryDownload && onWifi())download(true)
     }
 
@@ -130,7 +136,7 @@ internal class AppUpdates private constructor(private val app:Application) {
             setRequestProperty("Accept-Encoding","identity")
         }
     }
-    private fun catalogue():Pair<AppRelease?,String?>{
+    private fun catalogue():Triple<AppRelease?,String?,List<String>>{
         val c=connection(URI("https://api.github.com/repos/$REPO/releases?per_page=100"))
         try {
             checkCatalogueResponse(c.responseCode,c.getHeaderField("X-RateLimit-Remaining"))
@@ -150,10 +156,11 @@ internal class AppUpdates private constructor(private val app:Application) {
                 val o=array.getJSONObject(it)
                 parseRelease(o)?.let{r->r to o}
             }
-            if(array.length()>0 && items.isEmpty())throw CatalogueRejected()
+            val tags=signedTags(array)
+            if(array.length()>0 && items.isEmpty() && tags.isEmpty())throw CatalogueRejected()
             val best=recommended(items.map{it.first},BuildConfig.VERSION_NAME,BuildConfig.VERSION_CODE)
             val record=items.firstOrNull{it.first==best}?.second?.apply{put("body",best?.notes)}?.toString()
-            return best to record
+            return Triple(best,record,tags)
         } finally { c.disconnect() }
     }
     private suspend fun fetchCatalogue()=withContext(Dispatchers.IO) {
@@ -172,7 +179,7 @@ internal class AppUpdates private constructor(private val app:Application) {
         status="Checking for updates"
         task=scope.launch {
             try{
-                val (candidate,raw)=try { fetchCatalogue() }
+                val (candidate,raw,tags)=try { fetchCatalogue() }
                 catch(e:CancellationException) { status=previous; throw e }
                 catch(e:Exception) {
                     nextAttempt=System.currentTimeMillis()+900000L
@@ -190,23 +197,51 @@ internal class AppUpdates private constructor(private val app:Application) {
                 }
                 refresh()
                 status=checkResult(null,candidate!=null)
+                try{
+                    val result=withContext(Dispatchers.IO){patches.newest(tags)}
+                    patches.offer(result)
+                    if(result!=null)status="Update available"
+                    retryPatch=0
+                }catch(e:CancellationException){throw e}
+                catch(_:Exception){
+                    patches.statusFailure()
+                    if(candidate==null)status="Cannot verify updates. Try again."
+                    lastCheck=0L
+                    nextAttempt=System.currentTimeMillis()+900000L
+                }
                 cleanup.join()
                 withContext(Dispatchers.IO){cleanupUpdates { cleanDownloads(candidate) }}
             } finally {busy=false}
         }
     }
 
-    private suspend fun transfer(r:AppRelease,wifiOnly:Boolean) {
-        val part=partial(r)
-        if(part.length()>r.size)require(part.delete())
+    fun applyPatch(manual:Boolean=false){
+        val result=patches.pending?:return
+        if(busy || blocked || (patches.wifi && !onWifi()))return
+        retryPatch=System.currentTimeMillis()+900000L
+        busy=true
+        task=scope.launch{
+            try{
+                val bundle=withContext(Dispatchers.IO){patches.download(result)}
+                if(!blocked && patchIdle && (manual || automatic && patches.auto) && (!patches.wifi || onWifi())){
+                    patches.apply(bundle)
+                    status=checkResult(null,release!=null)
+                }
+            }catch(e:CancellationException){throw e}
+            catch(_:Exception){patches.statusFailure()}
+            finally{busy=false}
+        }
+    }
+    private suspend fun transfer(r:AppRelease,wifiOnly:Boolean,part:File=partial(r),url:String=r.url,total:Long=r.size) {
+        if(part.length()>total)require(part.delete())
         val offset=part.length()
-        if(offset==r.size)return
+        if(offset==total)return
         val available=runCatching {
             val storage=requireNotNull(app.getSystemService(StorageManager::class.java))
             storage.getAllocatableBytes(storage.getUuidForPath(app.filesDir))
         }.getOrElse { android.os.StatFs(app.filesDir.path).availableBytes }
-        require(available>r.size-offset+8_388_608L)
-        var uri=URI(r.url)
+        require(available>total-offset+8_388_608L)
+        var uri=URI(url)
         repeat(5){
             currentCoroutineContext().ensureActive()
             if(blocked || (wifiOnly && !onWifi()))throw CancellationException()
@@ -220,8 +255,8 @@ internal class AppUpdates private constructor(private val app:Application) {
                     return@repeat
                 }
                 if(code==416){part.delete();error("Invalid partial download")}
-                var count=resumeOffset(code,c.getHeaderField("Content-Range"),offset,r.size)
-                require(c.contentLengthLong<0 || c.contentLengthLong==r.size-count)
+                var count=resumeOffset(code,c.getHeaderField("Content-Range"),offset,total)
+                require(c.contentLengthLong<0 || c.contentLengthLong==total-count)
                 c.inputStream.use{input->
                     FileOutputStream(part,count!=0L).use{out->
                         val buffer=ByteArray(65536)
@@ -232,7 +267,7 @@ internal class AppUpdates private constructor(private val app:Application) {
                             if(blocked)throw CancellationException()
                             val n=input.read(buffer)
                             if(n<0)break
-                            require(count+n<=r.size)
+                            require(count+n<=total)
                             out.write(buffer,0,n)
                             count+=n
                             val now=SystemClock.elapsedRealtime()
@@ -246,11 +281,36 @@ internal class AppUpdates private constructor(private val app:Application) {
                         out.fd.sync()
                     }
                 }
-                require(count==r.size)
+                require(count==total)
                 return
             }finally{c.disconnect()}
         }
         error("Redirect limit")
+    }
+
+    private suspend fun delta(r:AppRelease,wifiOnly:Boolean):Boolean{
+        if(partial(r).exists())return false
+        val tag="v"+r.name
+        val file=File(app.filesDir,"diff-"+r.sha+".part")
+        val tmp=File(app.filesDir,"diff-"+r.sha+".tmp")
+        try{
+            val signed=signedRelease(tag).json
+            val d=signed.optJSONObject("delta")?:return false
+            if(d.optLong("fromBuild")!=BuildConfig.VERSION_CODE.toLong() ||
+                d.optString("target")!=r.sha || d.optLong("size") !in 1 until r.size*3/5)return false
+            val base=File(app.applicationInfo.sourceDir)
+            if(fileDigest(base)!=d.optString("base"))return false
+            val name="build"+BuildConfig.VERSION_CODE+"-to-"+r.build+".delta"
+            transfer(r,wifiOnly,file,"$WEB/releases/download/$tag/$name",d.optLong("size"))
+            require(fileDigest(file)==d.optString("sha256"))
+            val ctx=currentCoroutineContext()
+            rebuild(base,file,tmp,r.size){ctx.ensureActive();if(blocked)throw CancellationException()}
+            require(verify(tmp,r) && tmp.renameTo(partial(r)))
+            file.delete()
+            return true
+        }catch(e:CancellationException){throw e}
+        catch(_:Exception){file.delete();return false}
+        finally{tmp.delete()}
     }
 
     @Suppress("DEPRECATION")
@@ -290,7 +350,7 @@ internal class AppUpdates private constructor(private val app:Application) {
             try{
                 withContext(Dispatchers.IO){
                     cleanup.join()
-                    transfer(r,wifiOnly)
+                    if(!delta(r,wifiOnly))transfer(r,wifiOnly)
                     ensureActive()
                     val part=partial(r)
                     if(!verify(part,r)){part.delete();return@withContext}

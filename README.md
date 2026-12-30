@@ -2,20 +2,26 @@
 
 A personal, non-profit, open-source Android navigation companion for Malaysia. Created and maintained by Alan Tan with AI assistance from ChatGPT and OpenAI Codex.
 
-**0.9.3 Alpha 1 · Build 36** · 30 December 2026 · Android 8.0 or later
+**0.9.3 Alpha 2 · Build 37** · 30 December 2026 · Android 8.0 or later
 
 [Download a published APK](https://github.com/ymhomer/laluan-my/releases) · [Changelog](CHANGELOG.md) · [Device tests](DEVICE-TESTS.md) · [Report a problem](#report-a-problem)
 
-Look for `LaluanMY-v0.9.3-alpha.1-build36.apk` under the matching release. Source builds can precede publication. This alpha still needs device and road testing. Review your route before departure and follow road signs. ETAs exclude live traffic. Mapped signals do not show live light phases.
+Look for `LaluanMY-v0.9.3-alpha.2-build37.apk` under the matching release. Source builds can precede publication. This alpha still needs device and road testing. Review your route before departure and follow road signs. ETAs exclude live traffic. Mapped signals do not show live light phases.
 
-## What's new in Build 36
+## What's new in Build 37
 
-### Addresses and local conditions
+### Live information and guidance
 
-- Try **Deep search** after a house-number search. Check the mapped entrance or house, confirm an estimated pin, or move it yourself. At zoom 17 and above, mapped numbers can appear on the map. In **Smart search**, opt in to saving individual confirmed pins on this phone.
-- Tap the map strip to inspect **Live information**. Check MET Malaysia forecasts and warnings, nearby JPS station alerts, district flood bulletins and the limited LATAR Class 1 rate table. Times use Malaysia time. A high water level alone cannot establish whether a road is flooded.
-- Square navigation controls share space with up to three prioritised alerts and a count for more. Tap for details. Map-based restrictions and construction indicators depend on route geometry and road data. Directions and spoken manoeuvres keep priority.
-- Use **Navigation alerts** to choose reminders. Use **Live information** to control foreground refresh and the map strip. Cached, unavailable and built-in data are labelled.
+- See the local forecast by period. Expand sources, timestamps, LATAR rates or preferences when needed. Refreshes use the current clock to avoid false expiry immediately after a response. District matches and water alerts remain approximate.
+- Trip briefing shows available conditions for up to five seconds without delaying navigation. Skip it, or adjust it in Navigation alerts. Smart commute shares its countdown. Optional spoken briefings yield to guidance.
+- The ETA toll indicator now requires a nearby mapped plaza or gantry on the route. Paid road markings remain in preview. Camera distances use a matched device or the directed enforcement endpoint. Map coverage varies. Check posted signs.
+- Review incorrect information from a saved trip. Only the previewed category, build and relevant map identifiers are offered to the share sheet. Map identifiers can reveal individual locations.
+
+### Updates and links
+
+- Open **Settings → About → App updates** for APKs, cumulative signed data patches and advanced service settings. The Settings badge is inset. Supported web links open inside the app with back, share, retry and external browser actions.
+- Install Build 37 as a complete APK. It can then apply **P001** from this release. The patch narrows road matching to 10 m, uses lead distances of 750 m for toll plazas and 500 m for mapped cameras, and uses a teal forecast card. Guidance can run without the patch.
+- Future supported upgrades can reconstruct a verified APK from a smaller signed difference file. Android installation still requires user action. Patches cannot execute code.
 
 ### Data and coverage
 
@@ -59,14 +65,15 @@ For example, open the app at 17:06 near Work with a location estimate of ±100 m
 
 ### Install or update
 
-Install the signed APK over the existing installation to keep saved places and history. Build 30 and earlier need a manual download. From Build 34 open **Settings → About → App updates**. The About row shows the installed version and flags available updates. **Components & updates** manages service configuration separately.
+Install the signed APK over the existing installation to keep saved places and history. Build 30 and earlier need a manual download. From Build 34 open **Settings → About → App updates**. The About row shows the installed version and flags available updates. Scroll down for **Components & updates** to manage optional service endpoints.
 
 Automatic checks use the public GitHub release catalogue on the foreground map, normally six hours after a successful check. Temporary connection errors get one retry. If the catalogue is unreachable, the last successful check stays visible. A rate-limit notice means you should try again later. Compare the installed version with [published releases](https://github.com/ymhomer/laluan-my/releases) if needed.
 
 - An Alpha installation accepts newer Alpha builds. A compatible stable release takes priority, followed by RC, Beta and Alpha. After upgrading, the app excludes lower channels. No channel selector is required.
 - The Settings badge can be deferred for 24 hours or hidden for the suggested build. Manual checks still show skipped builds. Wi-Fi auto-download is optional and off by default. Transfers can pause and resume. Starting guidance interrupts downloads.
 - Installation requires an explicit tap. Android may ask to allow installs from this app. Return and tap Install again. The APK must match the release digest, package, version and installed signing certificate and support the device. Keep the old app installed if validation fails.
-- Existing data-only service configuration is independent. This updater handles APKs only.
+- Patch checks share the GitHub catalogue. Automatic patches follow automatic checks. Enable Wi-Fi only to defer patch payloads on mobile data. Applying a verified patch waits for an idle foreground map. To roll back, use Patch history. The restored version stays in use until a newer compatible patch arrives. A new build starts with its own defaults.
+- Patch assets are for the app. Download only the APK for manual installation. [Patch publishing and trust model](patches/README.md).
 
 ## Report a problem
 
@@ -128,9 +135,9 @@ On Windows, replace `./gradlew` with `gradlew.bat`. The debug APK appears at `ap
 ### Publishing an update
 
 1. Increment the Android version code and align the project metadata, Gradle, user agents, homepage, change history and device tests. Keep the signing key outside Git.
-2. Run the build and tests above. Verify the candidate with `python3 tests/release_metadata.py path/to/LaluanMY-v0.9.3-alpha.1-build36.apk`. Use the correct filename for each build.
+2. Run the build and tests above. Verify the candidate with `python3 tests/release_metadata.py path/to/LaluanMY-v0.9.3-alpha.2-build37.apk`. Use the correct filename for each build.
 3. Integrate reviewed source, documentation, tests and workflows into `main`. Recheck the resulting tree and tag the verified commit. Preserve all previous tags and releases.
-4. Use the matching GitHub tag, such as `v0.9.3-alpha.1`. Mark Alpha, Beta and RC builds as pre-releases. Attach one signed APK with the exact name, such as `LaluanMY-v0.9.3-alpha.1-build36.apk`. GitHub release metadata must include its SHA-256 digest.
+4. Use the matching GitHub tag, such as `v0.9.3-alpha.2`. Mark Alpha, Beta and RC builds as pre-releases. Attach one signed APK with the exact name, such as `LaluanMY-v0.9.3-alpha.2-build37.apk`. GitHub release metadata must include its SHA-256 digest.
 5. Compare the two remote Git trees at publication. Verify the public download against the tagged metadata and the previous signer. The read-only **Audit published APK** workflow supports the `LALUAN_SIGNER_SHA256` certificate fingerprint variable. Confirm the previous version detects the update and the new version does not offer itself again. Report any outstanding differences.
 
 ## Technology and services

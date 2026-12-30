@@ -1,8 +1,16 @@
 # Laluan MY device acceptance plan
 
-Build 36 is an alpha. This document lists checks to run on Android. All rows begin unverified. Use a parked car, a passenger, an emulator or a controlled GPS replay for interactions. Record Android version, device, app version, locale, display size and provider status with each result. Avoid real home or work locations in shared test evidence.
+Build 37 is an alpha. This document lists checks to run on Android. All rows begin unverified. Use a parked car, a passenger, an emulator or a controlled GPS replay for interactions. Record Android version, device, app version, locale, display size and provider status with each result. Avoid real home or work locations in shared test evidence.
 
-## Build 36 checks
+## Build 37 checks
+
+- Install over 36. Check that a second manual check shows no APK offer. Verify P001, its history, the teal card and rollback. Check Wi-Fi only and automatic checks off separately. Confirm no activation during a trip, countdown, preview or background session.
+- Inspect the Settings dot at normal and large text sizes. Check the web overlay, back, share, external action, network failure, blocked links and return to the map.
+- Verify MET timestamps immediately after refresh and after expiry. Expand rates, settings and sources. Test absent districts and stale data.
+- Test a short first turn, interrupted speech and a commute countdown. Skip the briefing. Replay a parallel road, wrong direction, plaza passage, reroute, speed camera and a paid segment without a booth.
+- Review a trip report. Cancel without sharing. Verify only selected evidence appears and clearing history removes the local copy.
+
+## Build 36 regression checks
 
 - Upgrade from 35 and confirm saved places and preferences. Check cold launch, background return, no GPS and no network. Keep the attribution visible and the map responsive in both orientations.
 - Check fresh, cached, expired and failed sources. Compare the forecast period and local time at midnight. Check station age, district ambiguity, flood expiry and a missing rate. Confirm no false road closure and no overlapping speech.

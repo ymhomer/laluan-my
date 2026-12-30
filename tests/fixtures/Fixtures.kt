@@ -1,6 +1,38 @@
 package com.laluan.my
 import org.json.*
 fun main(){
+    val folder=java.io.File("patches")
+    val raw=folder.resolve("fixture.json").readBytes()
+    val sig=java.util.Base64.getDecoder().decode(folder.resolve("fixture.sig64").readText().trim())
+    val tag="patch-b37-p001"
+    val signed=PatchPolicy.manifest(raw,sig,tag)
+    val meta=PatchPolicy.patch(signed,37,"ALPHA")!!
+    val data=folder.resolve(meta.name).readBytes()
+    check(PatchPolicy.decode(meta,data).tollMetres==750)
+    check(PatchPolicy.patch(signed,36,"ALPHA")==null && PatchPolicy.patch(signed,38,"ALPHA")==null)
+    check(PatchPolicy.patch(signed,37,"STABLE")==null)
+    check(runCatching{PatchPolicy.manifest(raw,sig,"v0.9.3-alpha.2")}.isFailure)
+    check(runCatching{PatchPolicy.manifest(raw+1,sig,tag)}.isFailure)
+    check(runCatching{PatchPolicy.decode(meta,data.reversedArray())}.isFailure)
+    listOf(String(data).replace("750","999"),String(data).replace("750","9999"),String(data).replace("labels","script")).forEachIndexed{i,test->
+        val bytes=test.toByteArray()
+        val r=runCatching{PatchPolicy.decode(meta.copy(bytes=bytes.size,hash=digest(bytes)),bytes)}
+        check(r.isSuccess==(i==0))
+    }
+    println("PASS: patch signature, channel, build range, wrong tag, altered bytes, invalid parameters and unknown fields")
+    val tmp=java.nio.file.Files.createTempDirectory("rebuild-test").toFile()
+    try{
+        val old=tmp.resolve("old").apply{writeText("ABCD")}
+        val diff=tmp.resolve("delta").apply{writeText("[[0,0,2],[1,0,2],[0,2,2]]\nXY")}
+        val out=tmp.resolve("result")
+        rebuild(old,diff,out,6){}
+        check(out.readText()=="ABXYCD")
+        check(runCatching{rebuild(old,diff,out,6){error("Interrupted")}}.isFailure)
+        check(runCatching{rebuild(old,diff,out,4){}}.isFailure)
+        diff.writeText("[[0,-1,1]]\n")
+        check(runCatching{rebuild(old,diff,out,1){}}.isFailure)
+        println("PASS: APK reconstruction, cancellation, size bounds and invalid offset")
+    }finally{tmp.deleteRecursively()}
     val elements=JSONArray("""[
       {"type":"area","tags":{"name":"Daerah Klang"}},
       {"type":"way","nodes":[1,2,3],"geometry":[{"lat":3,"lon":101},{"lat":3.001,"lon":101},{"lat":3.002,"lon":101}],"tags":{"maxspeed:forward":"70","maxspeed:backward":"50","toll":"yes","bridge":"yes"}},
@@ -14,6 +46,17 @@ fun main(){
     check(forward.limits.map{it.second}==listOf(70,70))
     check(forward.districts==listOf("Klang") && mergedSpans(forward.paid).size==1 && forward.elevated.size==2)
     check(forward.ahead.map{it.type}==listOf(Advisory.TOLL,Advisory.CAMERA))
+    check(forward.ahead.last().distance>.21)
+    val hidden=readRoads(elements,RouteProgress(path),ids,.0,hidden=setOf("n2"))
+    check(hidden.ahead.none{it.type==Advisory.TOLL})
+    val loop=readRoads(elements,RouteProgress(path),listOf(1,2,3,2,1).map(Int::toLong),.0)
+    check(loop.ahead.isEmpty())
+    val against=JSONArray(elements.toString().replace("\"toll_booth\"","\"toll_booth\",\"direction\":\"180\""))
+    check(readRoads(against,RouteProgress(path),ids,.0).ahead.none{it.type==Advisory.TOLL})
+    val device=JSONArray("""[{"type":"relation","id":7,"tags":{"type":"enforcement","enforcement":"maxspeed"},"members":[{"type":"node","role":"from","ref":1,"lat":3,"lon":101},{"type":"node","role":"device","ref":123,"lat":3.001,"lon":101.00003},{"type":"node","role":"to","ref":3,"lat":3.002,"lon":101}]}]""")
+    check(readRoads(device,RouteProgress(path),ids,.0).ahead.single().distance in .105.. .115)
+    check(readRoads(device,RouteProgress(path),ids,.0,hidden=setOf("r7")).ahead.isEmpty())
+    println("PASS: directional plazas, repeated nodes, suppression, device and enforcement end distances")
     val reverse=readRoads(elements,RouteProgress(path.reversed()),ids.reversed(),.0)
     check(reverse.limits.map{it.second}==listOf(50,50))
     check(reverse.ahead.single().type==Advisory.TOLL)

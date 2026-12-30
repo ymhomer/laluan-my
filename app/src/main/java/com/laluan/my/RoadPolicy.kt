@@ -72,7 +72,7 @@ internal enum class Advisory(val title:String){
     GPS("GPS"), NETWORK("Network"), CLOSED("Mapped restriction"), WORKS("Roadworks"), WATER("Water level"),
     FLOOD("Flood forecast"), RAIN("Rain forecast"), PARKING("Parking")
 }
-internal data class RoadNotice(val type:Advisory,val distance:Double,val detail:String="")
+internal data class RoadNotice(val type:Advisory,val distance:Double,val detail:String="",val sourceId:String="")
 internal fun chooseNotice(busy:Boolean,items:List<RoadNotice>):RoadNotice? =
     if(busy)null else items.filter{it.distance>=0}.minWithOrNull(compareBy<RoadNotice>{it.type.ordinal}.thenBy{it.distance})
 

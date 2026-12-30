@@ -1,0 +1,12 @@
+{
+  "number": 1,
+  "note": "Tighter road matching, a 750 m plaza alert and a teal forecast card.",
+  "tollMetres": 750,
+  "cameraMetres": 500,
+  "tolerance": 10,
+  "previewSeconds": 5,
+  "hidden": [],
+  "periods": "show",
+  "accent": "teal",
+  "labels": {}
+}

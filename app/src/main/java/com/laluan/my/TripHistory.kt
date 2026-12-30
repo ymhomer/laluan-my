@@ -19,7 +19,7 @@ internal data class TripSummary(
     val stops: List<GeoPoint>, val id: String = UUID.randomUUID().toString(),
     val started: Long? = null, val savedKey: String? = null,
     val arrival: ArrivalMark? = null, val finish: GeoPoint? = null, val target: GeoPoint? = null,
-    val activePlan:String? = null
+    val activePlan:String? = null, val evidence:String="",val reportedBuild:Int=0
 ) {
     val title get() = if (arrived) "Trip complete" else "Ended early"
     val duration get() = if (seconds < 60) "$seconds sec" else "${seconds / 60} min"
@@ -116,7 +116,7 @@ internal class TripStore(context: Context, filename: String = "trip-history.json
                     GeoPoint(mark.getDouble("lat"),mark.getDouble("lon")),mark.getLong("time"),mark.getDouble("km")) },
                 item.optJSONArray("finish")?.let{GeoPoint(it.getDouble(0),it.getDouble(1))},
                 item.optJSONArray("target")?.let{GeoPoint(it.getDouble(0),it.getDouble(1))}?.takeIf { it.valid },
-                item.optString("activePlan").takeIf { it.isNotEmpty() })
+                item.optString("activePlan").takeIf { it.isNotEmpty() },item.optString("evidence").take(600),item.optInt("reportedBuild"))
         }
     }
 
@@ -127,7 +127,7 @@ internal class TripStore(context: Context, filename: String = "trip-history.json
             trip.segments.forEach { lines.put(encode(it)) }
             items.put(JSONObject().put("id", trip.id).put("name", trip.destination)
                 .put("seconds", trip.seconds).put("km", trip.distanceKm).put("ended", trip.ended)
-                .put("activePlan",trip.activePlan)
+                .put("activePlan",trip.activePlan).put("evidence",trip.evidence).put("reportedBuild",trip.reportedBuild)
                 .put("target",trip.target?.let{JSONArray().put(it.lat).put(it.lon)})
                 .put("finish",trip.finish?.let{JSONArray().put(it.lat).put(it.lon)})
                 .put("arrival",trip.arrival?.let{JSONObject().put("name",it.name).put("time",it.time)

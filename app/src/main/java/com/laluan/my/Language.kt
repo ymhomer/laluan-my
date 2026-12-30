@@ -499,5 +499,27 @@ Mapped restriction|Sekatan pada peta|地图通行限制|地圖通行限制|வ�
 Roadworks|Kerja jalan|道路施工|道路施工|சாலைப் பணிகள்
 Rain forecast|Ramalan hujan|降雨预报|降雨預報|மழை முன்னறிவிப்பு
 No rain forecast|Tiada hujan diramal|预计无雨|預計無雨|மழை எதிர்பார்க்கப்படவில்லை
-Thunderstorms|Ribut petir|雷暴|雷暴|இடியுடன் மழை"""
+Thunderstorms|Ribut petir|雷暴|雷暴|இடியுடன் மழை
+Patch version|Versi tampalan|补丁版本|補丁版本|திருத்தப் பதிப்பு
+Patch history|Sejarah tampalan|补丁记录|補丁紀錄|திருத்த வரலாறு
+Patch applied|Tampalan digunakan|补丁已生效|補丁已生效|திருத்தம் செயல்பட்டது
+Apply patch|Gunakan tampalan|应用补丁|套用補丁|திருத்தத்தைப் பயன்படுத்து
+Automatic patches|Tampalan automatik|自动应用补丁|自動套用補丁|தானியங்கி திருத்தங்கள்
+Wi-Fi only|Wi-Fi sahaja|仅限 Wi-Fi|僅限 Wi-Fi|வைஃபை மட்டும்
+Restore previous settings|Pulihkan tetapan sebelumnya|恢复上一个设置|還原上一份設定|முந்தைய அமைப்புகளை மீட்டமை
+Restored previous settings|Tetapan dipulihkan|已恢复上一个设置|已還原上一份設定|அமைப்புகள் மீட்டமைக்கப்பட்டன
+Loading|Memuatkan|加载中|載入中|ஏற்றுகிறது
+Open externally|Buka di luar aplikasi|在外部浏览器打开|在外部瀏覽器開啟|வெளியில் திற
+Morning|Pagi|上午|上午|காலை
+Afternoon|Petang|下午|下午|பிற்பகல்
+Limited coverage|Liputan terhad|数据不完整|資料不完整|தரவு குறைவு
+Forecast unavailable|Ramalan tidak tersedia|暂无天气预报|暫無天氣預報|முன்னறிவிப்பு இல்லை
+District estimates only. Water alerts do not confirm flooded roads.|Anggaran daerah sahaja. Amaran paras air tidak mengesahkan banjir di jalan raya.|仅为区域估计。水位警报不能确认道路积水。|僅為區域估計。水位警報無法確認道路積水。|மாவட்ட மதிப்பீடு மட்டும். நீர்மட்ட எச்சரிக்கை சாலையில் வெள்ளத்தை உறுதிப்படுத்தாது.
+Trip briefing|Ringkasan sebelum bertolak|出发提醒|出發提醒|பயண அறிவிப்பு
+Read briefing aloud|Bacakan ringkasan|语音播报出发提醒|語音播報出發提醒|அறிவிப்பை வாசி
+Report incorrect information|Laporkan maklumat salah|报告错误信息|回報錯誤資訊|தவறான தகவலைப் புகாரளி
+Only the details below will be shared.|Hanya butiran di bawah akan dikongsi.|仅分享下方内容。|僅分享下方內容。|கீழே உள்ள விவரங்கள் மட்டுமே பகிரப்படும்.
+Directions|Panduan arah|路线指引|路線指引|வழிகாட்டல்
+Other|Lain-lain|其他|其他|மற்றவை
+Waiting for Wi-Fi|Menunggu Wi-Fi|等待 Wi-Fi|等待 Wi-Fi|வைஃபைக்குக் காத்திருக்கிறது"""
 }

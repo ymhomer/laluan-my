@@ -3,6 +3,8 @@ package com.laluan.my
 import androidx.core.content.edit
 
 import android.Manifest
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
@@ -105,10 +107,13 @@ class MainActivity : ComponentActivity() {
     private val software by lazy { AppUpdates.get(application) }
     private fun updateAllowed()=!commutePending && commuting==null && currentMode=="Map" && !guidance && !routeBusy &&
         !recovering && !resumeGuidance && !restoreGuidancePending && arrivalSummary==null
-    private fun productLink(url:String) {
-        // These fixed HTTPS links open outside the traffic-camera WebView.
-        runCatching { startActivity(Intent(Intent.ACTION_VIEW,url.toUri())) }
-            .onFailure { toast(tr("Link unavailable")) }
+    private val patches get()=software.patches
+    private val pack get()=patches.active
+    private fun productLink(url:String)=showSource(url)
+    private fun external(url:String){
+        if(!allowedSource(url))return
+        runCatching{startActivity(Intent(Intent.ACTION_VIEW,url.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))}
+            .onFailure{toast(tr("Link unavailable"))}
     }
     private var callStatusEnabled by mutableStateOf(true)
     private lateinit var cues:NavigationCues
@@ -1368,6 +1373,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     private var commutePending by mutableStateOf(false)
+    private var compactBriefHidden by mutableStateOf(false)
     private var commuting by mutableStateOf<Commute?>(null)
     private var returningToCar by mutableStateOf<Place?>(null)
     private var launchShared=false
@@ -1425,6 +1431,7 @@ class MainActivity : ComponentActivity() {
         offer=null
         quietSlot=trip.slot
         selectDestination(place,true,option("commuteUsual"))
+        compactBriefHidden=false
         commuting=trip
     }
 
@@ -1995,16 +2002,19 @@ class MainActivity : ComponentActivity() {
     private val highways = listOf(Highway("E1","North–South Expressway (North)","PLUS"), Highway("E1","New Klang Valley Expressway (NKVE)","PLUS"), Highway("E2","North–South Expressway (South)","PLUS"), Highway("E3","Malaysia–Singapore Second Link","PLUS"), Highway("E5","Shah Alam Expressway (KESAS)","LLM"))
     private fun open(url:String){showSource(url)}
     private fun allowedSource(url:String):Boolean {
-        val uri=url.toUri()
-        val host=uri.host?.lowercase(Locale.US)?:return false
-        return uri.scheme=="https" && uri.userInfo==null && uri.port in setOf(-1,443) && listOf("llm.gov.my","plus.com.my","openstreetmap.org").any{host==it || host.endsWith(".$it")}
+        val uri=runCatching{java.net.URI(url)}.getOrNull()?:return false
+        return uri.scheme=="https" && !uri.host.isNullOrBlank() && uri.userInfo==null && uri.port in setOf(-1,443) &&
+            uri.host.equals(url.toUri().host,true)
     }
     private fun showSource(url:String){
         if(!allowedSource(url)){toast("Source link unavailable.");return}
-        closeSource();hideKeyboard()
+        closeSource();hideKeyboard();sheetExpanded=true
         sourceUrl=url;sourceStatus="Loading official source…"
-        val web=WebView(this)
-        web.settings.javaScriptEnabled=url.toUri().host?.endsWith("openstreetmap.org")!=true
+        val web=runCatching{WebView(this)}.getOrElse{external(url);return}
+        web.settings.javaScriptEnabled=true
+        web.settings.javaScriptCanOpenWindowsAutomatically=false
+        web.settings.setSupportMultipleWindows(false)
+        web.settings.safeBrowsingEnabled=true
         web.settings.domStorageEnabled=true
         web.settings.allowFileAccess=false
         web.settings.allowContentAccess=false
@@ -2015,10 +2025,18 @@ class MainActivity : ComponentActivity() {
                 if(!request.isForMainFrame)return request.url.scheme!="https"
                 val target=request.url.toString()
                 if(request.url.scheme=="tel"){if(request.hasGesture())dial(request.url.schemeSpecificPart);return true}
+                if(request.url.scheme=="mailto" && request.hasGesture()){
+                    runCatching{startActivity(Intent(Intent.ACTION_SENDTO,request.url))};return true
+                }
                 if(!allowedSource(target)){sourceStatus="Linked source unavailable in the app.";return true}
                 return false
             }
-            override fun onPageFinished(v:WebView,url:String){if(sourceStatus.startsWith("Loading"))sourceStatus="Official source · provider availability"}
+            override fun onPageStarted(v:WebView,url:String,icon:android.graphics.Bitmap?){
+                if(v===sourceView && allowedSource(url)){sourceUrl=url;sourceStatus=tr("Loading")}
+            }
+            override fun onPageFinished(v:WebView,url:String){
+                if(v===sourceView && allowedSource(url)){sourceUrl=url;if(sourceStatus==tr("Loading"))sourceStatus=""}
+            }
             override fun onReceivedError(v:WebView,request:WebResourceRequest,error:WebResourceError){if(request.isForMainFrame)sourceStatus="Source unavailable. Retry or return."}
             override fun onReceivedHttpError(v:WebView,request:WebResourceRequest,response:android.webkit.WebResourceResponse){if(request.isForMainFrame)sourceStatus="Source returned HTTP ${response.statusCode}. Retry or return."}
         }
@@ -2037,7 +2055,10 @@ class MainActivity : ComponentActivity() {
     private var voiceLanguage by mutableStateOf("system")
     private var phoneLanguage by mutableStateOf("en")
     private fun uiLanguage()=if(language=="system")phoneLanguage else language
-    private fun tr(value:String)=Language.text(uiLanguage(),value)
+    private fun tr(value:String):String{
+        val code=uiLanguage()
+        return pack.labels[value]?.getOrNull(Language.names.keys.indexOf(code))?:Language.text(code,value)
+    }
     private fun toast(value:String)=Toast.makeText(this,tr(value),Toast.LENGTH_SHORT).show()
     private fun number(value:Double,places:Int=5)=String.format(Locale.US,"%.${places}f",value)
 
@@ -2147,6 +2168,7 @@ class MainActivity : ComponentActivity() {
         if(mode!="Navigation")pendingRoute=null
         if(guidance && mode!="Guidance")stopGuidance()
         currentMode=mode
+        software.patchIdle=false
         software.trip(mode=="Guidance")
         currentTab=if(mode in tabs)mode else "Map"
         map.driving=mode=="Guidance"
@@ -2261,6 +2283,11 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalLayoutApi::class)
     private fun Screen(){
         LiveEffects()
+        val canPatch=updateAllowed() && screenResumed && foregroundVisible
+        SideEffect{software.patchIdle=canPatch && screenResumed && updateAllowed()}
+        LaunchedEffect(canPatch,patches.pending,software.busy,patches.auto,patches.wifi){
+            if(canPatch && !software.busy && patches.pending!=null)software.idle()
+        }
         var lost by remember{mutableStateOf(false)}
         val weak=navAlert==NavAlert.GPS_LOST || navAlert==NavAlert.GPS_WEAK
         LaunchedEffect(guidance,weak){
@@ -2493,8 +2520,21 @@ class MainActivity : ComponentActivity() {
                 if(currentMode=="Map")IconButton(onClick={quickMenu=false;markerSelected=null;openHistory()},modifier=Modifier.size(44.dp)){
                     Icon(painterResource(R.drawable.ic_history),tr("Trip history"),tint=MaterialTheme.colorScheme.primary)
                 }
-                BadgedBox(badge={if(software.badge)Badge()}){
+                Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){
                 FilledTonalIconButton(onClick={panel("Settings")},modifier=Modifier.size(44.dp),colors=IconButtonDefaults.filledTonalIconButtonColors(containerColor=MaterialTheme.colorScheme.primaryContainer,contentColor=MaterialTheme.colorScheme.primary)){Icon(painterResource(R.drawable.ic_settings),tr("Settings"))}
+                    val dot=when{
+                        software.badge && software.ready->ComposeColor(0xFF168352)
+                        software.badge->ComposeColor(0xFFE2263F)
+                        patches.pending!=null->ComposeColor(0xFF1769D3)
+                        patches.unseen->ComposeColor(0xFF007766)
+                        else->null
+                    }
+                    if(dot!=null)Box(Modifier.align(Alignment.TopEnd).padding(top=4.dp,end=4.dp)
+                        .size(14.dp).background(dot,androidx.compose.foundation.shape.CircleShape)
+                        .border(2.dp,MaterialTheme.colorScheme.surface,androidx.compose.foundation.shape.CircleShape),
+                        contentAlignment=Alignment.Center){
+                        if(!software.badge && patches.pending==null)Icon(Icons.Default.Check,tr("Patch applied"),Modifier.size(10.dp),tint=ComposeColor.White)
+                    }
                 }
             }
         }
@@ -2743,6 +2783,13 @@ class MainActivity : ComponentActivity() {
     private fun PreviewActions(compact:Boolean){
         HorizontalDivider()
         commuting?.let{trip->
+            if(option("tripBrief") && !compactBriefHidden){
+                val summary=briefingText()
+                if(summary.isNotEmpty())Row(Modifier.padding(start=12.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text(summary,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    TextButton(onClick={compactBriefHidden=true}){Text(tr("Skip"))}
+                }
+            }
             Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp)){
                 Text(if(trip.work)tr("Commute to work") else tr("Commute home"),Modifier.weight(1f),style=MaterialTheme.typography.labelLarge,maxLines=2,overflow=TextOverflow.Ellipsis)
                 val now=java.time.LocalDateTime.now()
@@ -3055,6 +3102,10 @@ class MainActivity : ComponentActivity() {
                 }
                 Surface(Modifier.align(Alignment.BottomCenter).padding(horizontal=12.dp,vertical=8.dp).fillMaxWidth().onSizeChanged{size->controlsHeight=with(density){size.height.toDp()};map.setDrivingInsets(bottom=size.height+margin)},shape=RoundedCornerShape(27.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=4.dp){TripControls(compact,false)}
             }
+            if(landscape && maxWidth-panelWidth>=370.dp)
+                Briefing(Modifier.align(Alignment.TopCenter).padding(start=panelWidth+16.dp,end=130.dp,top=12.dp).widthIn(max=350.dp))
+            else if(!landscape && maxHeight-guidanceHeight-controlsHeight>210.dp)
+                Briefing(Modifier.align(Alignment.TopCenter).padding(top=guidanceHeight+16.dp,start=if(leftHand)78.dp else 14.dp,end=if(leftHand)14.dp else 78.dp).widthIn(max=360.dp))
             IconButton(onClick={panel("Map attribution",false)},
                 modifier=Modifier.align(controlsEdge).padding(horizontal=6.dp).padding(bottom=controlsOffset).size(48.dp)){
                 Surface(shape=androidx.compose.foundation.shape.CircleShape,shadowElevation=2.dp){
@@ -3104,6 +3155,35 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Composable private fun TripFeedback(trip:TripSummary){
+        var show by remember(trip.id){mutableStateOf(false)}
+        var category by remember(trip.id){mutableStateOf("Toll plaza")}
+        TextButton(onClick={show=true}){Text(tr("Report incorrect information"))}
+        if(show)AlertDialog(onDismissRequest={show=false},title={Text(tr("Report incorrect information"))},
+            text={
+                Column(Modifier.verticalScroll(rememberScrollState())){
+                    listOf("Toll plaza","Speed camera","Road speed limits","Directions","Fuel","Destination","Other").forEach{name->
+                        Row(Modifier.fillMaxWidth().clickable{category=name}.padding(vertical=9.dp),verticalAlignment=Alignment.CenterVertically){
+                            RadioButton(category==name,null)
+                            Text(tr(name),Modifier.padding(start=12.dp))
+                        }
+                    }
+                    Text(tr("Only the details below will be shared."),style=MaterialTheme.typography.labelMedium)
+                    Text(feedbackText(trip,category),style=MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton={TextButton(onClick={
+                val share=Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,feedbackText(trip,category))}
+                startActivity(Intent.createChooser(share,null));show=false
+            }){Text(tr("Share"))}},
+            dismissButton={TextButton(onClick={show=false}){Text(tr("Cancel"))}})
+    }
+    private fun feedbackText(trip:TripSummary,category:String):String{
+        val kind=when(category){"Toll plaza"->"TOLL";"Speed camera"->"CAMERA";else->""}
+        val notices=trip.evidence.lines().filter{kind.isNotEmpty() && (it.startsWith(kind) || kind=="CAMERA" && it.startsWith("RED"))}
+        return (listOf("Laluan MY · "+category+" · Build "+(trip.reportedBuild.takeIf{it>0}?.toString()?:"—"))+notices).joinToString("\n")
+    }
+
     @Composable
     private fun BoxScope.ArrivalOverlay(summary:TripSummary,live:Boolean=false){
         var expanded by remember(live,summary.arrival){mutableStateOf(true)}
@@ -3141,6 +3221,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                    if(!live)TripFeedback(summary)
                     if(!live)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         summary.target?.let{target->
                             FilledTonalButton(onClick={
@@ -3188,7 +3269,11 @@ class MainActivity : ComponentActivity() {
                         "Settings"->SettingsPanel()
                         "About"->Page{AboutContent(software,::tr,{panel(it)},::productLink)}
                         "App updates"->Page{
+                            LaunchedEffect(patches.unseen){patches.seen()}
+                            PatchPanel()
                             SoftwareContent(software,::tr,{updateAllowed() && foregroundVisible && !isFinishing && !isDestroyed && quickPanel=="App updates"}){panel("What's new")}
+                            ActionRow(Icons.Default.List,tr("Components & updates")){panel("Updates")}
+                            ActionRow(Icons.Default.Share,"GitHub Releases"){productLink("$WEB/releases")}
                         }
                         "What's new","Navigation services","Map attribution","Credits","Terms & disclaimer","Open-source licences"->
                             Page{ProductDetails(page,::tr,::productLink)}
@@ -3467,8 +3552,7 @@ class MainActivity : ComponentActivity() {
             }
             SectionTitle(tr("System"))
             ActionGroup{
-                ActionRow(Icons.Default.List,tr("Components & updates")){panel("Updates")}
-                ActionRow(Icons.Default.Info,tr("About"),BuildConfig.VERSION_NAME + if(software.badge)" · "+tr("Update available") else ""){panel("About")}
+                ActionRow(Icons.Default.Info,tr("About"),BuildConfig.VERSION_NAME + if(software.badge || patches.pending!=null)" · "+tr("Update available") else ""){panel("About")}
             }
         }
     }
@@ -3599,6 +3683,28 @@ class MainActivity : ComponentActivity() {
                 }
             }
             LanguageMenu(true)
+        }
+    }
+
+    @Composable
+    private fun PatchPanel(){
+        var history by remember{mutableStateOf(false)}
+        val idle=updateAllowed() && !software.busy
+        SectionTitle(tr("Patch version")+" · "+pack.title)
+        if(pack.note.isNotBlank())Text(pack.note,style=MaterialTheme.typography.bodyMedium)
+        if(patches.status.isNotEmpty())Text(tr(patches.status),color=MaterialTheme.colorScheme.primary)
+        ActionGroup{
+            ToggleRow(tr("Automatic patches"),patches.auto,patches::automatic)
+            ToggleRow(tr("Wi-Fi only"),patches.wifi,patches::wifiOnly)
+            if(patches.history.isNotBlank())ActionRow(Icons.Default.List,tr("Patch history")){history=!history}
+        }
+        if(history){
+            Text(patches.history,style=MaterialTheme.typography.bodySmall)
+            if(pack.number>0)OutlinedButton(enabled=idle,onClick={patches.rollback()}){Text(tr("Restore previous settings"))}
+        }
+        patches.pending?.let{result->
+            if(patches.wifi && !software.onWifi())Text(tr("Waiting for Wi-Fi"))
+            Button(enabled=idle && (!patches.wifi || software.onWifi()),onClick={software.applyPatch(true)}){Text(tr("Apply patch")+" · "+result.target.name.removeSuffix(".lmpatch"))}
         }
     }
 
@@ -4043,12 +4149,16 @@ class MainActivity : ComponentActivity() {
         Surface(Modifier.align(if(landscape)Alignment.CenterStart else Alignment.BottomCenter).fillMaxWidth(if(landscape).65f else 1f).fillMaxHeight(if(landscape)1f else if(maxHeight<360.dp).90f else if(sheetExpanded) .78f else .48f),shape=RoundedCornerShape(topStart=26.dp,topEnd=26.dp),color=MaterialTheme.colorScheme.surface){
             Column(Modifier.fillMaxSize()){
                 Row(Modifier.padding(8.dp),verticalAlignment=Alignment.CenterVertically){
-                    IconButton(onClick={closeSource()}){Icon(Icons.Default.ArrowBack,tr("Back"))}
-                    Text(sourceUrl.toUri().host.orEmpty(),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                    IconButton(onClick={sheetExpanded=!sheetExpanded}){Icon(if(sheetExpanded)Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,"Resize source")}
-                    IconButton(onClick={sourceStatus="Loading official source…";web.loadUrl(sourceUrl)}){Icon(Icons.Default.Refresh,tr("Retry"))}
+                    IconButton(onClick={if(web.canGoBack())web.goBack() else closeSource()}){Icon(Icons.Default.ArrowBack,tr("Back"))}
+                    Text(sourceUrl.toUri().host.orEmpty(),Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium)
+                    IconButton(onClick={web.reload()}){Icon(Icons.Default.Refresh,tr("Retry"))}
+                    IconButton(onClick={val url=web.url?:sourceUrl;if(allowedSource(url))startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,url)},null))}){Icon(Icons.Default.Share,tr("Share"))}
+                    IconButton(onClick={external(web.url?:sourceUrl)}){
+                        Text("↗",fontSize=24.sp,modifier=Modifier.semantics{contentDescription=tr("Open externally")})
+                    }
+                    IconButton(onClick={closeSource()}){Icon(Icons.Default.Close,tr("Close"))}
                 }
-                Text(sourceStatus,Modifier.padding(horizontal=12.dp,vertical=6.dp),style=MaterialTheme.typography.labelSmall)
+                if(sourceStatus.isNotEmpty())Text(sourceStatus,Modifier.padding(horizontal=12.dp,vertical=6.dp),style=MaterialTheme.typography.labelSmall)
                 AndroidView(factory={web},modifier=Modifier.fillMaxWidth().weight(1f))
             }
         }
@@ -4321,7 +4431,7 @@ class MainActivity : ComponentActivity() {
         if(option("floodAlerts"))add(Feed.FLOOD)
         if(option("rates"))add(Feed.TOLLS)
     }
-    private fun fresh(feed:Feed)=live.states[feed]?.fresh(feed,liveClock)==true
+    private fun fresh(feed:Feed)=live.states[feed]?.fresh(feed,System.currentTimeMillis())==true
     private fun refreshLive(){
         liveClock=System.currentTimeMillis()
         live.refresh(enabledFeeds(),true,uiLanguage()=="ms",true)
@@ -4459,7 +4569,7 @@ class MainActivity : ComponentActivity() {
                     mark(Advisory.RAIN,"MET "+(if(day==null)"—" else day.low.toString()+"–"+day.high+"°")+(if(here?.warning!=null)" !" else ""))
                 if(option("waterLevels") || Feed.FLOOD in enabled)
                     mark(Advisory.WATER,"JPS "+(if(conditions.water.isNotEmpty() || here?.flood!=null)"!" else if(here!=null && fresh(Feed.WATER))"·" else "—"))
-                if(Feed.TOLLS in enabled)mark(Advisory.TOLL,if(live.tariffs.isNotEmpty())"LATAR" else "—")
+                if(Feed.TOLLS in enabled && roadAlerts.any{it.type==Advisory.TOLL})mark(Advisory.TOLL,tr("Toll"))
                 val stamp=enabled.mapNotNull{feed->live.states[feed]?.time?.takeIf{fresh(feed) && feed!=Feed.TOLLS}}.minOrNull()
                 if(stamp!=null)Text(java.time.Instant.ofEpochMilli(stamp).atZone(java.time.ZoneId.of("Asia/Kuala_Lumpur")).format(shortTime).takeLast(5),
                     Modifier.weight(1f,fill=false),fontSize=10.sp,lineHeight=14.sp,maxLines=1)
@@ -4480,6 +4590,8 @@ class MainActivity : ComponentActivity() {
                 Text("Deep search checks nearby OpenStreetMap addresses. An estimate needs confirmation. Zoom in to see mapped numbers.",style=MaterialTheme.typography.bodySmall)
             }
             "Navigation alerts"->{
+                SmartSwitch("tripBrief",tr("Trip briefing"))
+                if(option("tripBrief"))SmartSwitch("speakBrief",tr("Read briefing aloud"),false)
                 SmartSwitch("speedSigns",tr("Road speed limits"))
                 SmartSwitch("mappedCameras",tr("Mapped camera reminders"))
                 SmartSwitch("restAhead",tr("Rest areas ahead"))
@@ -4490,40 +4602,94 @@ class MainActivity : ComponentActivity() {
                 SmartSwitch("waterLevels",tr("Water level"))
                 Text("GPS and route status stay visible. Map reminders are advisory. Always follow local signs.",style=MaterialTheme.typography.bodySmall)
             }
-            else->{
-                val entries=activeTiles()
-                if(entries.isNotEmpty())SectionTitle(tr("Navigation alerts"))
-                entries.forEach{item->
-                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                        DriveGlyph(item.type,tileColor(item.type),Modifier.size(32.dp))
-                        Text(listOf(tr(item.type.title),item.detail,if(item.distance>0 && item.type!=Advisory.WATER)turnDistance(item.distance) else "").filter{it.isNotEmpty()}.joinToString(" · "))
+            else->Information()
+        }
+    }
+
+    @Composable private fun WeatherCard(z:DistrictForecast){
+        val color=when(pack.accent){
+            "teal"->ComposeColor(0xFF105953)
+            "indigo"->ComposeColor(0xFF374776)
+            else->ComposeColor(0xFF174E70)
+        }
+        Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp),color=color,contentColor=ComposeColor.White){
+            Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Text(tr(z.section)+" · "+z.whenAt.format(shortTime)+" MYT",style=MaterialTheme.typography.labelMedium)
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Text(z.district,Modifier.weight(1f),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+                    z.prediction?.let{Text(it.low.toString()+"–"+it.high+" °C",style=MaterialTheme.typography.titleLarge)}
+                }
+                val day=z.prediction
+                if(day==null)Text(tr("Forecast unavailable"))
+                else{
+                    Text(tr(forecastLabel(day.period(z.whenAt.hour))),style=MaterialTheme.typography.titleMedium)
+                    if(pack.periods)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        listOf("Morning","Afternoon","Night").forEachIndexed{i,period->
+                            val active=i==when(z.whenAt.hour){in 6..11->0;in 12..18->1;else->2}
+                            Surface(Modifier.weight(1f),shape=RoundedCornerShape(14.dp),color=ComposeColor.White.copy(alpha=if(active).23f else .09f),contentColor=ComposeColor.White){
+                                Column(Modifier.padding(8.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                                    Text(tr(period),style=MaterialTheme.typography.labelMedium)
+                                    val label=forecastLabel(day.slots[i])
+                                    Text(when(label){"No rain forecast"->if(i==2)"☾" else "☀";"Thunderstorms"->"⚡";"Rain forecast"->"☂";else->"·"},fontSize=22.sp)
+                                    Text(tr(label),style=MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
                     }
                 }
-                SectionTitle(tr("Local forecast"))
-                conditions.zones.forEach{z->
-                    Text(tr(z.section)+" · "+z.district+" · "+z.whenAt.format(shortTime),fontWeight=FontWeight.Bold)
-                    z.prediction?.let{day->Text("MET · "+tr(forecastLabel(day.period(z.whenAt.hour)))+" · "+day.low+"–"+day.high+" °C")}
-                    z.warning?.let{Text("MET · "+it.title+" · "+it.until.format(shortTime))}
-                    z.flood?.let{Text("JPS · "+it.area+" · "+it.end.format(shortTime))}
+                Text("MET Malaysia · "+feedTime(Feed.FORECAST),style=MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+
+    @Composable private fun Information(){
+        var sources by remember{mutableStateOf(false)}
+        var prices by remember{mutableStateOf(false)}
+        var controls by remember{mutableStateOf(false)}
+        val zones=conditions.zones
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            Text(tr("Local forecast"),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+            IconButton(onClick={refreshLive()}){Icon(Icons.Default.Refresh,tr("Refresh"))}
+        }
+        if(zones.isEmpty())Text(tr("District unavailable"))
+        val entries=activeTiles().filter{it.type!=Advisory.RAIN}
+        if(entries.isNotEmpty())ActionGroup{
+            entries.forEach{item->
+                Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                    DriveGlyph(item.type,tileColor(item.type),Modifier.size(32.dp))
+                    Text(listOf(tr(item.type.title),item.detail,if(item.distance>0 && item.type!=Advisory.WATER)turnDistance(item.distance) else "").filter{it.isNotEmpty()}.joinToString(" · "))
                 }
-                if(conditions.zones.isEmpty())Text(tr("District unavailable"))
-                conditions.water.take(5).forEach{(s,km)->
-                    Text("JPS · "+s.name+" · "+s.level+" · "+number(km,1)+" km straight-line · "+s.reading?.format(shortTime))
+            }
+        }
+        zones.forEach{z->
+            WeatherCard(z)
+            z.warning?.let{Text("MET · "+it.title+" · "+it.until.format(shortTime))}
+            z.flood?.let{Text("JPS · "+it.area+" · "+it.end.format(shortTime))}
+        }
+        conditions.water.take(5).forEach{(station,km)->
+            Text("JPS · "+station.name+" · "+station.level+" · "+number(km,1)+" km · "+station.reading?.format(shortTime))
+        }
+        val missing=enabledFeeds().filter{it!=Feed.TOLLS && !fresh(it)}
+        if(missing.isNotEmpty())Text(tr("Limited coverage")+" · "+missing.map{it.title.substringBefore(" ·")}.distinct().joinToString(),style=MaterialTheme.typography.labelMedium)
+        Text(tr("District estimates only. Water alerts do not confirm flooded roads."),style=MaterialTheme.typography.bodySmall)
+        ActionGroup{
+            ActionRow(Icons.Default.Info,tr("Traffic info")){panel("Traffic")}
+            if(option("rates"))ActionRow(Icons.Default.List,tr("Toll rates"),"LATAR · Class 1"){prices=!prices}
+            if(prices && option("rates"))Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Text(if(pack.fees.isEmpty())"P.U. (A) 283/2026 · "+feedTime(Feed.TOLLS) else pack.title)
+                val today=malaysiaTime().toLocalDate()
+                val table=pack.fees.ifEmpty{live.tariffs}.filter{today in it.from..it.until}
+                if(table.isEmpty())Text(tr("Unavailable"))
+                table.groupBy{it.sen}.forEach{(sen,plazas)->
+                    Text("RM "+number(sen/100.0,2)+" · "+plazas.joinToString(", "){it.plaza},style=MaterialTheme.typography.bodyMedium)
                 }
-                Text("Approximate districts from nearby JPS stations. Forecasts cover periods. A water alert does not confirm road flooding. Missing data cannot rule out hazards.",style=MaterialTheme.typography.bodySmall)
-                SectionTitle(tr("Sources")+" · MYT")
-                enabledFeeds().forEach{feed->
-                    Text(feed.title+" · "+feedTime(feed),style=MaterialTheme.typography.bodyMedium)
-                }
-                if(option("rates")){
-                    Text("LATAR · P.U. (A) 283/2026 · Class 1",style=MaterialTheme.typography.bodySmall)
-                    val today=malaysiaTime().toLocalDate()
-                    live.tariffs.filter{today in it.from..it.until}.groupBy{it.sen}.forEach{(sen,plazas)->
-                        Text("RM "+number(sen/100.0,2)+" · "+plazas.joinToString(", "){it.plaza},style=MaterialTheme.typography.bodySmall)
-                    }
-                }
-                TextButton(onClick={refreshLive()}){Text(tr("Refresh"))}
-                ActionRow(Icons.Default.Info,tr("Traffic info")){panel("Traffic")}
+            }
+            ActionRow(Icons.Default.Info,tr("Sources"),"MET Malaysia · JPS · MYT"){sources=!sources}
+            if(sources)Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                enabledFeeds().forEach{feed->Text(feed.title+" · "+feedTime(feed),style=MaterialTheme.typography.bodyMedium)}
+            }
+            ActionRow(Icons.Default.Settings,tr("Settings")){controls=!controls}
+            if(controls){
                 SmartSwitch("liveStrip",tr("Show on map"))
                 SmartSwitch("autoLive",tr("Refresh while app is open"))
                 SmartSwitch("forecast",tr("Local forecast"))
@@ -4533,7 +4699,44 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var briefUntil by mutableLongStateOf(0L)
+    private fun briefingText():String{
+        val alerts=activeTiles().filter{it.type in setOf(Advisory.FLOOD,Advisory.WATER,Advisory.WEATHER,
+            Advisory.RAIN,Advisory.TOLL,Advisory.CAMERA,Advisory.RED,Advisory.CLOSED,Advisory.WORKS)}
+        val lines=alerts.take(2).map{tr(it.type.title)+" · "+if(it.distance>0 && it.type!=Advisory.WATER)turnDistance(it.distance) else it.detail.substringAfter(" · ").substringBefore(" · ")}
+        if(lines.isNotEmpty())return lines.joinToString("\n")
+        val z=conditions.zones.firstOrNull{it.prediction!=null}?:return ""
+        return z.district+" · "+tr(forecastLabel(z.prediction!!.period(z.whenAt.hour)))
+    }
+    @Composable private fun Briefing(modifier:Modifier){
+        val end=briefUntil
+        if(end<=0)return
+        val text=briefingText()
+        LaunchedEffect(end){
+            delay((end-SystemClock.elapsedRealtime()).coerceAtLeast(0))
+            briefUntil=0
+        }
+        if(text.isEmpty() || !guidance || !guidanceFollow || arrivalMark!=null || navAlert!=NavAlert.NONE ||
+            quickPanel!=null || quickMenu || upcomingManeuverDistance()<.30)return
+        LaunchedEffect(end,text){
+            delay(600)
+            if(briefUntil==end && option("speakBrief",false) && guidanceReady && upcomingManeuverDistance()>.8 &&
+                speech?.isSpeaking==false && voiceEnabled && navAlert==NavAlert.NONE && !briefSpoken)briefSpoken=say(text)
+        }
+        Surface(modifier,shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=4.dp){
+            Row(Modifier.padding(start=14.dp,end=4.dp,top=6.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically){
+                Column(Modifier.weight(1f)){
+                    Text(tr("Trip briefing"),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+                    Text(text,style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
+                }
+                TextButton(onClick={briefUntil=0}){Text(tr("Skip"))}
+            }
+        }
+    }
+    private var briefSpoken=false
 
+    private val passedRoadIds=mutableMapOf<String,Long>()
+    private val recentNotices=linkedSetOf<String>()
     private var roadData=RoadData()
     private var roadNotice by mutableStateOf<RoadNotice?>(null)
     private var roadLimit by mutableStateOf<Int?>(null)
@@ -4578,17 +4781,26 @@ class MainActivity : ComponentActivity() {
                 list.add(RoadNotice(Advisory.LIMIT,it.first.start-trackedKm,"${it.second} km/h"))
             }
         }
-        data.ahead.forEach{
-            val left=it.distance-trackedKm
-            if(left in .01..(if(it.type==Advisory.TOLL)1.0 else .55) && enabledAlert(it.type))
-                list.add(it.copy(distance=left))
-        }
-        if(list.none{it.type==Advisory.TOLL}){
-            map.tollSegments.firstOrNull{it.start-trackedKm in .01.. .8}?.let{list.add(RoadNotice(Advisory.PAID,it.start-trackedKm))}
+        val rules=pack
+        val now=SystemClock.elapsedRealtime()
+        passedRoadIds.entries.removeAll{now-it.value>120000}
+        data.ahead.forEach{item->
+            val left=item.distance-trackedKm
+            if(item.sourceId.isNotBlank() && !busy && left in -.10.. .005)passedRoadIds.putIfAbsent(item.sourceId,now)
+            val limit=when(item.type){
+                Advisory.TOLL->rules.tollMetres
+                Advisory.CAMERA,Advisory.RED->rules.cameraMetres
+                else->550
+            }
+            if(item.sourceId !in passedRoadIds && left in .010..limit/1000.0 && enabledAlert(item.type))
+                list.add(item.copy(distance=left))
         }
         if(option("restAhead"))restHint?.let{if(it.distance-trackedKm in .02..3.0)list.add(it.copy(distance=it.distance-trackedKm))}
         list.removeAll{!enabledAlert(it.type)}
         roadAlerts=if(busy)emptyList() else orderedAlerts(list)
+        roadAlerts.filter{it.sourceId.isNotEmpty()}.forEach{
+            if(recentNotices.size<16)recentNotices.add(it.type.name+" · OSM "+it.sourceId)
+        }
         roadNotice=chooseNotice(busy || near,roadAlerts)
         if(roadNotice?.type==Advisory.SPEED && !announcedSpeed && lastValidFixAt-lastNoticeAt>30000){
             cue(Cue.SPEED)
@@ -4622,7 +4834,8 @@ class MainActivity : ComponentActivity() {
         val token=roadToken
         val spine=routeOptions.getOrNull(activeOption)?.nodes.orEmpty()
         val km=trackedKm
-        val tariffs=live.tariffs.takeIf{option("rates")}.orEmpty()
+        val rules=pack
+        val tariffs=rules.fees.ifEmpty{live.tariffs}.takeIf{option("rates")}.orEmpty()
         val basePaid=map.tollSegments
         val corridor=(0..10).map{route.remainingPath(km+it*.30,0.0).first()}.distinct()
             .joinToString(","){"${number(it.lat)},${number(it.lon)}"}
@@ -4636,7 +4849,7 @@ class MainActivity : ComponentActivity() {
             }.recoverCatching{
                 fetchOverpass("[out:json][timeout:10];node[highway=traffic_signals]$nearby;out body;").getJSONArray("elements")
             }.getOrNull()
-            val data=elements?.let{runCatching{readRoads(it,route,spine,km,tariffs)}.getOrNull()}
+            val data=elements?.let{runCatching{readRoads(it,route,spine,km,tariffs,rules.tolerance,rules.hidden)}.getOrNull()}
             val locations=(0 until (elements?.length()?:0)).mapNotNull{i->
                 val e=elements?.optJSONObject(i)?:return@mapNotNull null
                 if(e.optJSONObject("tags")?.optString("highway")!="traffic_signals")return@mapNotNull null
@@ -5105,9 +5318,14 @@ class MainActivity : ComponentActivity() {
             checkpointError=false
             setArrival(null);parkingDestination=null;suppressMark=false
             trace=TripTrace()
+            recentNotices.clear()
+            passedRoadIds.clear()
             trace.started=System.currentTimeMillis()
             trace.savedKey=selected?.let(::savedKey)?.takeIf{learningEnabled(it) && viaStop==null && queuedStops.isEmpty()}
             tripStartedAt=SystemClock.elapsedRealtime();tripTravelledKm=0.0;tripLastPosition=null}
+        briefSpoken=false
+        briefUntil=if(option("tripBrief") && commuting==null && !restoring && !resumeGuidance)
+            SystemClock.elapsedRealtime()+pack.previewSeconds*1000L else 0L
         cancelCountdown();routeStepsOpen=false;quickPanel=null;finishLocation();stopGuidance();guidancePanel();showMode("Guidance");guidance=true
         CommuteReminder.clear(this)
         provisional=false;parkingSuppressed=false;lastStopped=null
@@ -5312,7 +5530,7 @@ class MainActivity : ComponentActivity() {
         }
         val minutes=ceil(estimatedSeconds/60).toInt().coerceAtLeast(0)
         val eta=android.text.format.DateFormat.getTimeFormat(this).format(Date(System.currentTimeMillis()+estimatedSeconds.toLong()*1000))
-        val hasToll=map.tollSegments.any{it.end>trackedKm} || roadData.ahead.any{it.type==Advisory.TOLL && it.distance>trackedKm}
+        val hasToll=option("tollAlerts") && roadAlerts.any{it.type==Advisory.TOLL}
         etaLabel.text=eta;guidanceDistance.text=(if(hasToll)tr("Toll")+" · " else "")+"$minutes min  ·  ${number(remainingKm,1)} km"
         val upcomingMarkers=routeMarkers.asSequence().dropWhile{it.first<routeProgress+.012}
             .takeWhile{it.first<=routeProgress+2.5}.take(3).map{it.second}.toList()
@@ -5437,7 +5655,7 @@ class MainActivity : ComponentActivity() {
         val finish=gpsLocation?.takeIf{freshLocation() && gpsAccuracy<=40}
         val trip=if(currentMode=="Guidance" || guidance || resumeGuidance) trace.summary(selected?.name.orEmpty(),
             ((SystemClock.elapsedRealtime()-tripStartedAt)/1000).coerceAtLeast(0),arrived,finish)
-                ?.copy(target=originalDestination?.point?:selected?.point) else null
+                ?.copy(target=originalDestination?.point?:selected?.point, evidence=recentNotices.joinToString("\n"), reportedBuild=BuildConfig.VERSION_CODE) else null
         clearCheckpoint()
         endTrip()
         cue(Cue.END)
@@ -5518,6 +5736,7 @@ class MainActivity : ComponentActivity() {
         else if(currentMode=="RoutePreview" || currentMode=="Guidance" && !guidanceFollow)fitRoute()
     }
     override fun onPause(){
+        software.patchIdle=false
         screenResumed=false
         if(quietLocation && pendingLocation && pendingRoute==null)finishLocation()
         map.pause()

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.3-alpha.2 · Build 37 — 2026-12-30
+
+### Live information and guidance
+
+- See the local forecast by period. Expand sources, timestamps, LATAR rates or preferences when needed. Refreshes use the current clock to avoid false expiry immediately after a response. District matches and water alerts remain approximate.
+- Trip briefing shows available conditions for up to five seconds without delaying navigation. Skip it, or adjust it in Navigation alerts. Smart commute shares its countdown. Optional spoken briefings yield to guidance.
+- The ETA toll indicator now requires a nearby mapped plaza or gantry on the route. Paid road markings remain in preview. Camera distances use a matched device or the directed enforcement endpoint. Map coverage varies. Check posted signs.
+- Review incorrect information from a saved trip. Only the previewed category, build and relevant map identifiers are offered to the share sheet. Map identifiers can reveal individual locations.
+
+### Updates and links
+
+- Open **Settings → About → App updates** for APKs, cumulative signed data patches and advanced service settings. The Settings badge is inset. Supported web links open inside the app with back, share, retry and external browser actions.
+- Install Build 37 as a complete APK. It can then apply **P001** from this release. The patch narrows road matching to 10 m, uses lead distances of 750 m for toll plazas and 500 m for mapped cameras, and uses a teal forecast card. Guidance can run without the patch.
+- Future supported upgrades can reconstruct a verified APK from a smaller signed difference file. Android installation still requires user action. Patches cannot execute code.
+
 ## 0.9.3-alpha.1 · Build 36 — 2026-12-30
 
 ### Addresses and local conditions

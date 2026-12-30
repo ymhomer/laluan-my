@@ -1,9 +1,9 @@
 {
   "name": "laluan-my",
   "type": "development",
-  "version": "0.9.3-alpha.1",
+  "version": "0.9.3-alpha.2",
   "status": "alpha",
   "delivery": "signed APK and Kotlin source",
   "validation": "Release compilation, full release lint, signing, alignment and JVM checks. Device and road tests pending.",
-  "build": 36
+  "build": 37
 }

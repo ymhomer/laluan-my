@@ -1,4 +1,4 @@
-name: Audit published APK
+name: Audit published assets
 on:
   release:
     types: [published]
@@ -27,18 +27,29 @@ jobs:
           tag="v$(jq -r .version PROJECT.json)"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]
           if [[ "$GITHUB_EVENT_NAME" == release ]]; then
-            [[ "$GITHUB_REF" == "refs/tags/$tag" ]]
+            if [[ "$GITHUB_REF_NAME" =~ ^patch-b[0-9]+-p[0-9]{3,6}$ ]]; then
+              tag="$GITHUB_REF_NAME"
+            else
+              [[ "$GITHUB_REF" == "refs/tags/$tag" ]]
+            fi
           fi
           mkdir -p build/release
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > build/published.json
-          gh release download "$tag" --pattern 'LaluanMY-v*-build*.apk' --dir build/release
+          if [[ "$tag" == patch-* ]] || jq -e '.assets[] | select(.name=="update.json")' build/published.json >/dev/null; then
+            gh release download "$tag" -p 'update.*' -p 'LaluanMY-P*.lmpatch' -p '*.delta' -p '*.apk' --dir build/release
+            python3 tests/audit_patch.py build/release "$tag"
+          else
+            gh release download "$tag" -p 'LaluanMY-v*-build*.apk' --dir build/release
+          fi
       - name: Verify published metadata and signature
+        if: "!startsWith(github.ref_name, 'patch-')"
         env:
           LALUAN_SIGNER_SHA256: ${{ vars.LALUAN_SIGNER_SHA256 }}
         run: |
           python3 tests/release_metadata.py build/release/*.apk --release build/published.json
           cat build/audit/Release.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
+        if: "!startsWith(github.ref_name, 'patch-')"
         with:
           name: release-audit
           path: build/audit/
