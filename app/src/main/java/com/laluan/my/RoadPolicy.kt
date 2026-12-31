@@ -18,7 +18,7 @@ internal data class RoadSpan(val start:Double,val end:Double) {
     operator fun contains(km:Double)=km>=start && km<end
 }
 internal enum class TollState(val title:String){
-    PAID("Toll"), AVOIDED("Tolls avoided"), UNKNOWN("Tolls unverified")
+    PAID("Possible toll"), AVOIDED("Tolls avoided"), UNKNOWN("Tolls unverified")
 }
 
 internal fun preferRoute(costs:List<Pair<Double,TollState>>,preferred:Int,avoid:Boolean):Int {
@@ -112,4 +112,19 @@ internal fun forwardOption(costs:List<Double>,reverse:List<Boolean>,preferred:In
     if(!reverse[preferred])return preferred
     return costs.indices.filter{!reverse[it] && costs[it]<=costs[preferred]+min(120.0,costs[preferred]*.2)}
         .minByOrNull{costs[it]}?:preferred
+}
+
+// Reject uncertain evidence independently of the longer off-route rerouting grace period.
+internal fun roadEvidence(offsetKm:Double,accuracy:Float,gap:Double?,complex:Boolean)=
+    offsetKm in 0.0..(if(complex).010 else .015) &&
+        accuracy in 0f..(if(complex)14f else 25f) && (gap==null || gap in 0.0..75.0)
+
+internal fun carToll(tags:Map<String,String>,booth:Boolean):Boolean{
+    if(tags.keys.any{(it.startsWith("toll:") || it.startsWith("access:") || it.startsWith("motorcar:")) &&
+            (it.endsWith("conditional") || it.endsWith("forward") || it.endsWith("backward"))})return false
+    if(tags["disused"]=="yes" || tags["abandoned"]=="yes" || tags["construction"]=="yes")return false
+    val access=tags["motorcar"]?:tags["motor_vehicle"]?:tags["vehicle"]?:tags["access"]
+    if(access in setOf("no","private"))return false
+    val car=tags["toll:motorcar"]?:tags["toll:motor_vehicle"]?:tags["toll:vehicle"]?:tags["toll"]
+    return car=="yes" || (booth && car==null && tags.keys.none{it.startsWith("toll:") && tags[it]=="yes"})
 }

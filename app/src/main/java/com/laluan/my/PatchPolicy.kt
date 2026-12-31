@@ -11,9 +11,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class Pack(
-    val number:Int=0, val note:String="", val tollMetres:Int=800, val cameraMetres:Int=550,
-    val tolerance:Int=12, val previewSeconds:Int=5, val hidden:Set<String> = emptySet(),
-    val periods:Boolean=true, val accent:String="ocean", val labels:Map<String,List<String>> = emptyMap(),
+    val number:Int=0, val note:String="", val tollMetres:Int=750, val cameraMetres:Int=500,
+    val tolerance:Int=10, val previewSeconds:Int=5, val hidden:Set<String> = emptySet(),
+    val periods:Boolean=true, val accent:String="teal", val labels:Map<String,List<String>> = emptyMap(),
     val fees:List<Tariff> = emptyList()
 ){
     val title get()=if(number==0)"—" else "P"+number.toString().padStart(3,'0')

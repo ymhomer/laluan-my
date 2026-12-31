@@ -471,6 +471,22 @@ Parking entrance|Pintu masuk parkir|停车场入口|停車場入口|நிறு
 Paid|Berbayar|收费|收費|கட்டணம்
 Free|Percuma|免费|免費|இலவசம்
 Built-in rates|Kadar terbina dalam|内置费率|內建費率|உள்ளமைந்த கட்டணங்கள்
+Fetched just now|Baru diambil|刚刚获取|剛剛取得|இப்போது பெறப்பட்டது
+Fetched # min ago|Diambil # min lalu|# 分钟前获取|# 分鐘前取得|# நிமிடங்களுக்கு முன் பெறப்பட்டது
+Fetched at|Diambil pada|获取于|取得於|பெற்ற நேரம்
+Refresh failed|Gagal memuat semula|刷新失败|重新整理失敗|புதுப்பிக்க முடியவில்லை
+Daily range|Julat harian|全天温度|全天溫度|நாள் வெப்ப வரம்பு
+Isolated|Satu dua tempat|个别地区|個別地區|ஒரு சில இடங்களில்
+Scattered|Beberapa tempat|局部地区|局部地區|சில இடங்களில்
+Most areas|Kebanyakan tempat|大部分地区|大部分地區|பெரும்பாலான இடங்களில்
+Widespread|Menyeluruh|广泛地区|廣泛地區|பரவலாக
+Coastal areas|Kawasan pantai|沿海地区|沿海地區|கடலோரப் பகுதிகள்
+Inland areas|Kawasan pedalaman|内陆地区|內陸地區|உள்நாட்டுப் பகுதிகள்
+Overcast|Mendung|阴天|陰天|மேகமூட்டம்
+Windy|Berangin|有风|有風|காற்று வீசும்
+Possible toll|Mungkin bertol|可能收费|可能收費|சுங்கம் இருக்கலாம்
+Forecast periods are approximate|Tempoh ramalan adalah anggaran|预报时段为估计值|預報時段為估計值|முன்னறிவிப்பு நேரங்கள் தோராயமானவை
+App up to date. Patch check failed.|Aplikasi terkini. Semakan tampalan gagal.|应用已是最新，补丁检查失败。|應用程式已是最新，修補檔檢查失敗。|செயலி புதுப்பிக்கப்பட்டுள்ளது. இணைப்பு சரிபார்ப்பு தோல்வியடைந்தது.
 Cached|Dalam cache|已缓存|已快取|சேமித்தது
 Clear saved pins|Padam pin tersimpan|清除已存标记|清除已存標記|சேமித்த இடங்களை நீக்கு
 Deep search|Carian mendalam|深度搜索|深度搜尋|ஆழ்ந்த தேடல்

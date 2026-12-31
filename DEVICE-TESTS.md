@@ -1,8 +1,15 @@
 # Laluan MY device acceptance plan
 
-Build 37 is an alpha. This document lists checks to run on Android. All rows begin unverified. Use a parked car, a passenger, an emulator or a controlled GPS replay for interactions. Record Android version, device, app version, locale, display size and provider status with each result. Avoid real home or work locations in shared test evidence.
+Build 38 is an alpha. This document lists checks to run on Android. All rows begin unverified. Use a parked car, a passenger, an emulator or a controlled GPS replay for interactions. Record Android version, device, app version, locale, display size and provider status with each result. Avoid real home or work locations in shared test evidence.
 
-## Build 37 checks
+## Build 38 checks
+
+- Verify 320 dp portrait and landscape, large fonts and all five languages. Test the forecast at 05:59, 06:00 and across midnight MYT. Compare the daily range and fetched time with Sources.
+- Test a failed manual refresh, cached restart, stale GPS and a route change. Confirm retired alerts disappear, other warning types remain and no water reading becomes a road closure.
+- Replay a parallel ramp, a repeated leg boundary and an unmapped camera. Compare alerts with posted limits and actual vehicle-class toll rules using a passenger.
+- Upgrade 37 with P001 to 38. Verify the teal card and narrower thresholds persist as defaults, a patch failure is distinct from an APK failure and the first check is independent of Build 37.
+
+## Retained Build 37 checks
 
 - Install over 36. Check that a second manual check shows no APK offer. Verify P001, its history, the teal card and rollback. Check Wi-Fi only and automatic checks off separately. Confirm no activation during a trip, countdown, preview or background session.
 - Inspect the Settings dot at normal and large text sizes. Check the web overlay, back, share, external action, network failure, blocked links and return to the map.

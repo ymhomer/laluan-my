@@ -22,7 +22,7 @@ internal fun mappedDoors(elements:JSONArray):List<Door> =
 
 // Estimate only a single missing unit within a short, consistently numbered row.
 internal fun estimateDoor(target:Int,points:List<Door>):Door? {
-    if(target<5 || points.any{it.number.toIntOrNull()==target})return null
+    if(target !in 5..Int.MAX_VALUE-4 || points.any{it.number.toIntOrNull()==target})return null
     val row=listOf(-4,-2,2,4).map{delta->
         val matches=points.filter{it.number.toIntOrNull()==target+delta}
         val point=matches.firstOrNull()?:return null

@@ -46,7 +46,7 @@ internal class AppUpdates private constructor(private val app:Application) {
     });private set
     var automatic by mutableStateOf(prefs.getBoolean("automatic",true));private set
     var wifiAuto by mutableStateOf(prefs.getBoolean("wifiAuto",false));private set
-    var lastCheck by mutableLongStateOf(prefs.getLong("checked",0));private set
+    var lastCheck by mutableLongStateOf(prefs.getLong("checked."+BuildConfig.VERSION_CODE,0));private set
     private var skipped by mutableIntStateOf(prefs.getInt("skipped",0))
     private var later by mutableLongStateOf(prefs.getLong("later",0))
     var badge by mutableStateOf(false);private set
@@ -106,12 +106,13 @@ internal class AppUpdates private constructor(private val app:Application) {
     }
     @Volatile var patchIdle=false
     private var retryPatch=0L
+    private var retryCatalogue=false
     fun idle(){
         if(busy || blocked)return
         val now=System.currentTimeMillis()
         refresh()
         if(patchIdle && automatic && patches.auto && patches.pending!=null && now>=retryPatch && (!patches.wifi || onWifi()))applyPatch()
-        else if(automatic && now>=nextAttempt && now-lastCheck !in 0L until 21600000L)check()
+        else if(automatic && now>=nextAttempt && (retryCatalogue || now-lastCheck !in 0L until 21600000L))check()
         else if(automatic && wifiAuto && badge && !paused && !ready && now>=retryDownload && onWifi())download(true)
     }
 
@@ -192,7 +193,7 @@ internal class AppUpdates private constructor(private val app:Application) {
                 lastCheck=System.currentTimeMillis()
                 prefs.edit {
                     if(changed){remove("skipped");remove("later");remove("paused")}
-                    putLong("checked",lastCheck)
+                    putLong("checked."+BuildConfig.VERSION_CODE,lastCheck)
                     putString("release",raw)
                 }
                 refresh()
@@ -202,11 +203,12 @@ internal class AppUpdates private constructor(private val app:Application) {
                     patches.offer(result)
                     if(result!=null)status="Update available"
                     retryPatch=0
+                    retryCatalogue=false
                 }catch(e:CancellationException){throw e}
                 catch(_:Exception){
                     patches.statusFailure()
-                    if(candidate==null)status="Cannot verify updates. Try again."
-                    lastCheck=0L
+                    if(candidate==null)status="App up to date. Patch check failed."
+                    retryCatalogue=true
                     nextAttempt=System.currentTimeMillis()+900000L
                 }
                 cleanup.join()

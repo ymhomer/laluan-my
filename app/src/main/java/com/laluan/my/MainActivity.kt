@@ -4431,31 +4431,39 @@ class MainActivity : ComponentActivity() {
         if(option("floodAlerts"))add(Feed.FLOOD)
         if(option("rates"))add(Feed.TOLLS)
     }
-    private fun fresh(feed:Feed)=live.states[feed]?.fresh(feed,System.currentTimeMillis())==true
+    private fun fresh(feed:Feed):Boolean{
+        liveClock
+        return live.states[feed]?.fresh(feed,System.currentTimeMillis())==true
+    }
+    private fun forecastText(raw:String)=forecastTerms(raw).joinToString(" · "){tr(it)}
     private fun refreshLive(){
         liveClock=System.currentTimeMillis()
-        live.refresh(enabledFeeds(),true,uiLanguage()=="ms",true)
+        live.refresh(enabledFeeds(),true,true)
     }
 
     @Composable private fun LiveEffects(){
         LaunchedEffect(screenResumed,preferenceRevision){
             while(screenResumed){
                 liveClock=System.currentTimeMillis()
-                live.refresh(enabledFeeds(),option("autoLive"),uiLanguage()=="ms")
+                live.refresh(enabledFeeds(),option("autoLive"))
                 kotlinx.coroutines.delay(30000)
             }
         }
-        val cell=gpsLocation?.let{(it.lat*100).roundToInt() to (it.lon*100).roundToInt()}
-        LaunchedEffect(screenResumed,cell,liveClock,live.states.toMap(),preferenceRevision,selected?.point,routeDurationSeconds,guidance){
+        liveClock
+        val current=gpsLocation?.takeIf{(if(guidance)freshLocation() else availablePlanningLocation()) && gpsAccuracy in 0f..250f}
+        val cell=current?.let{(it.lat*500).roundToInt() to (it.lon*500).roundToInt()}
+        LaunchedEffect(screenResumed,cell,arrivalMark,tracker,liveClock,live.states.toMap(),preferenceRevision,selected?.point,routeDurationSeconds,guidance){
             if(!screenResumed)return@LaunchedEffect
             val now=malaysiaTime()
             val points=mutableListOf<Triple<String,GeoPoint,java.time.LocalDateTime>>()
-            gpsLocation?.takeIf{availablePlanningLocation()}?.let{points.add(Triple("Current location",it,now))}
-            val duration=if(guidance && currentRemainingSeconds>0)currentRemainingSeconds else routeDurationSeconds
+            current?.let{points.add(Triple("Current location",it,now))}
+            val duration=if(guidance && currentRemainingSeconds>0 && trackedFixAt!=0L)currentRemainingSeconds else routeDurationSeconds
             if(duration>0 && arrivalMark==null){
                 tracker?.let{path->
+                    val fraction=if(path.lengthKm>0)trackedKm/path.lengthKm else 0.0
+                    val midpoint=midpointSeconds(duration,fraction,routeLengthKm,travelSteps)
                     path.remainingPath((trackedKm+path.lengthKm)/2,0.0).firstOrNull()?.let{
-                        points.add(Triple("Along route",it,now.plusSeconds(duration.toLong()/2)))
+                        points.add(Triple("Along route",it,now.plusSeconds(midpoint)))
                     }
                 }
                 selected?.point?.let{points.add(Triple("Destination",it,now.plusSeconds(duration.toLong())))}
@@ -4463,7 +4471,7 @@ class MainActivity : ComponentActivity() {
             val feeds=enabledFeeds()
             val stations=live.levels
             val forecasts=if(Feed.FORECAST in feeds && fresh(Feed.FORECAST))live.forecast else emptyList()
-            val warnings=if(Feed.WARNINGS in feeds && fresh(Feed.WARNINGS))live.alerts else emptyList()
+            val warnings=if(Feed.WARNINGS in feeds && fresh(Feed.WARNINGS))live.alerts.map{it.localized(uiLanguage()=="ms")} else emptyList()
             val floods=if(Feed.FLOOD in feeds && fresh(Feed.FLOOD))live.floods else emptyList()
             val water=option("waterLevels") && fresh(Feed.WATER)
             conditions=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){
@@ -4483,11 +4491,12 @@ class MainActivity : ComponentActivity() {
         }
         conditions.water.firstOrNull()?.let{(s,km)->items.add(RoadNotice(Advisory.WATER,km,"JPS · "+s.name+" · "+s.level))}
         conditions.zones.forEach{zone->
-            val info=zone.district+" · "+zone.whenAt.format(shortTime)
+            val info=tr(zone.section)+" · "+zone.district+" · "+zone.whenAt.format(shortTime)
             if(zone.flood!=null)items.add(RoadNotice(Advisory.FLOOD,0.0,"JPS · "+info))
             if(zone.warning!=null)items.add(RoadNotice(Advisory.WEATHER,0.0,"MET · "+info))
-            val label=zone.prediction?.let{forecastLabel(it.period(zone.whenAt.hour))}
-            if(label=="Thunderstorms" || label=="Rain forecast")items.add(RoadNotice(Advisory.RAIN,0.0,"MET · "+info+" · "+tr(label)))
+            val raw=zone.prediction?.period(zone.whenAt.hour).orEmpty()
+            val label=forecastLabel(raw)
+            if(label=="Thunderstorms" || label=="Rain forecast")items.add(RoadNotice(Advisory.RAIN,0.0,"MET · "+info+" · "+forecastText(raw)))
         }
         return orderedAlerts(items)
     }
@@ -4541,14 +4550,20 @@ class MainActivity : ComponentActivity() {
     }
     private fun feedTime(f:Feed):String{
         val state=live.states[f]?:return "—"
+        liveClock
+        val age=(System.currentTimeMillis()-state.time)/60000L
         val time=if(state.time>0)java.time.Instant.ofEpochMilli(state.time).atZone(java.time.ZoneId.of("Asia/Kuala_Lumpur")).format(shortTime) else "—"
         return when{
             state.busy->"…"
             f==Feed.TOLLS && state.time==0L && live.tariffs.isNotEmpty()->tr("Built-in rates")
             state.time==0L && state.failed->tr("Unavailable")
             state.time>0L && !fresh(f)->tr("Outdated")+" · "+time
-            state.cached->tr("Cached")+" · "+time
-            else->time
+            state.time<=0L->"—"
+            else->(if(state.failed)tr("Refresh failed")+" · " else "")+when(age){
+                0L->tr("Fetched just now")
+                in 1L..59L->tr("Fetched # min ago").replace("#",age.toString())
+                else->tr("Fetched at")+" "+time
+            }
         }
     }
     @Composable private fun LiveStrip(){
@@ -4568,8 +4583,8 @@ class MainActivity : ComponentActivity() {
                 if(Feed.FORECAST in enabled || Feed.WARNINGS in enabled)
                     mark(Advisory.RAIN,"MET "+(if(day==null)"—" else day.low.toString()+"–"+day.high+"°")+(if(here?.warning!=null)" !" else ""))
                 if(option("waterLevels") || Feed.FLOOD in enabled)
-                    mark(Advisory.WATER,"JPS "+(if(conditions.water.isNotEmpty() || here?.flood!=null)"!" else if(here!=null && fresh(Feed.WATER))"·" else "—"))
-                if(Feed.TOLLS in enabled && roadAlerts.any{it.type==Advisory.TOLL})mark(Advisory.TOLL,tr("Toll"))
+                    mark(Advisory.WATER,"JPS "+(if(conditions.water.isNotEmpty() || here?.flood!=null)"!" else if(here!=null && fresh(Feed.WATER) && (Feed.FLOOD !in enabled || fresh(Feed.FLOOD)))"·" else "—"))
+                if(guidance && navAlert==NavAlert.NONE && Feed.TOLLS in enabled && roadAlerts.any{it.type==Advisory.TOLL})mark(Advisory.TOLL,tr("Toll"))
                 val stamp=enabled.mapNotNull{feed->live.states[feed]?.time?.takeIf{fresh(feed) && feed!=Feed.TOLLS}}.minOrNull()
                 if(stamp!=null)Text(java.time.Instant.ofEpochMilli(stamp).atZone(java.time.ZoneId.of("Asia/Kuala_Lumpur")).format(shortTime).takeLast(5),
                     Modifier.weight(1f,fill=false),fontSize=10.sp,lineHeight=14.sp,maxLines=1)
@@ -4615,27 +4630,27 @@ class MainActivity : ComponentActivity() {
         Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp),color=color,contentColor=ComposeColor.White){
             Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 Text(tr(z.section)+" · "+z.whenAt.format(shortTime)+" MYT",style=MaterialTheme.typography.labelMedium)
-                Row(verticalAlignment=Alignment.CenterVertically){
-                    Text(z.district,Modifier.weight(1f),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
-                    z.prediction?.let{Text(it.low.toString()+"–"+it.high+" °C",style=MaterialTheme.typography.titleLarge)}
-                }
+                Text(z.district,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
                 val day=z.prediction
                 if(day==null)Text(tr("Forecast unavailable"))
                 else{
-                    Text(tr(forecastLabel(day.period(z.whenAt.hour))),style=MaterialTheme.typography.titleMedium)
-                    if(pack.periods)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                        listOf("Morning","Afternoon","Night").forEachIndexed{i,period->
-                            val active=i==when(z.whenAt.hour){in 6..11->0;in 12..18->1;else->2}
-                            Surface(Modifier.weight(1f),shape=RoundedCornerShape(14.dp),color=ComposeColor.White.copy(alpha=if(active).23f else .09f),contentColor=ComposeColor.White){
-                                Column(Modifier.padding(8.dp),horizontalAlignment=Alignment.CenterHorizontally){
-                                    Text(tr(period),style=MaterialTheme.typography.labelMedium)
+                    Text(tr("Daily range")+" · "+day.low+"–"+day.high+" °C",style=MaterialTheme.typography.titleMedium)
+                    val slot=day.slot(z.whenAt.hour)
+                    listOf("Morning","Afternoon","Night").forEachIndexed{i,period->
+                        if(pack.periods || slot==null || slot==i){
+                            Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),color=ComposeColor.White.copy(alpha=if(i==slot).23f else .09f),contentColor=ComposeColor.White){
+                                Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                                     val label=forecastLabel(day.slots[i])
-                                    Text(when(label){"No rain forecast"->if(i==2)"☾" else "☀";"Thunderstorms"->"⚡";"Rain forecast"->"☂";else->"·"},fontSize=22.sp)
-                                    Text(tr(label),style=MaterialTheme.typography.bodySmall)
+                                    Text(when(label){"No rain forecast"->if(i==2)"☾" else "☀";"Thunderstorms"->"⚡";"Rain forecast"->"☂";else->"·"},fontSize=21.sp)
+                                    Column(Modifier.weight(1f)){
+                                        Text(tr(period),style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
+                                        Text(forecastText(day.slots[i]),style=MaterialTheme.typography.bodyMedium)
+                                    }
                                 }
                             }
                         }
                     }
+                    Text(tr("Forecast periods are approximate"),style=MaterialTheme.typography.labelSmall)
                 }
                 Text("MET Malaysia · "+feedTime(Feed.FORECAST),style=MaterialTheme.typography.labelSmall)
             }
@@ -4651,8 +4666,8 @@ class MainActivity : ComponentActivity() {
             Text(tr("Local forecast"),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
             IconButton(onClick={refreshLive()}){Icon(Icons.Default.Refresh,tr("Refresh"))}
         }
-        if(zones.isEmpty())Text(tr("District unavailable"))
-        val entries=activeTiles().filter{it.type!=Advisory.RAIN}
+        if(zones.isEmpty() && (option("forecast") || option("rainWarnings") || option("floodAlerts")))Text(tr("District unavailable"))
+        val entries=activeTiles().filter{it.type !in setOf(Advisory.RAIN,Advisory.WEATHER,Advisory.FLOOD,Advisory.WATER)}
         if(entries.isNotEmpty())ActionGroup{
             entries.forEach{item->
                 Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
@@ -4662,9 +4677,10 @@ class MainActivity : ComponentActivity() {
             }
         }
         zones.forEach{z->
-            WeatherCard(z)
-            z.warning?.let{Text("MET · "+it.title+" · "+it.until.format(shortTime))}
-            z.flood?.let{Text("JPS · "+it.area+" · "+it.end.format(shortTime))}
+            if(option("forecast"))WeatherCard(z)
+            else if(z.warning!=null || z.flood!=null)Text(tr(z.section)+" · "+z.district,style=MaterialTheme.typography.titleMedium)
+            (listOfNotNull(z.warning)+z.otherWarnings).forEach{Text("MET · "+it.title+" · "+it.from.format(shortTime)+" – "+it.until.format(shortTime))}
+            z.flood?.let{Text("JPS · "+tr("Flood forecast")+" · "+it.area+" · "+it.start.format(shortTime)+" – "+it.end.format(shortTime))}
         }
         conditions.water.take(5).forEach{(station,km)->
             Text("JPS · "+station.name+" · "+station.level+" · "+number(km,1)+" km · "+station.reading?.format(shortTime))
@@ -4703,10 +4719,16 @@ class MainActivity : ComponentActivity() {
     private fun briefingText():String{
         val alerts=activeTiles().filter{it.type in setOf(Advisory.FLOOD,Advisory.WATER,Advisory.WEATHER,
             Advisory.RAIN,Advisory.TOLL,Advisory.CAMERA,Advisory.RED,Advisory.CLOSED,Advisory.WORKS)}
-        val lines=alerts.take(2).map{tr(it.type.title)+" · "+if(it.distance>0 && it.type!=Advisory.WATER)turnDistance(it.distance) else it.detail.substringAfter(" · ").substringBefore(" · ")}
+        val lines=alerts.take(2).map{
+            when{
+                it.type==Advisory.RAIN->it.detail.substringAfter(" · ")
+                it.distance>0 && it.type!=Advisory.WATER->tr(it.type.title)+" · "+turnDistance(it.distance)
+                else->tr(it.type.title)+" · "+it.detail.substringAfter(" · ")
+            }
+        }
         if(lines.isNotEmpty())return lines.joinToString("\n")
-        val z=conditions.zones.firstOrNull{it.prediction!=null}?:return ""
-        return z.district+" · "+tr(forecastLabel(z.prediction!!.period(z.whenAt.hour)))
+        val z=conditions.zones.firstOrNull{it.prediction?.slot(it.whenAt.hour)!=null}?:return ""
+        return z.district+" · "+forecastText(z.prediction!!.period(z.whenAt.hour))
     }
     @Composable private fun Briefing(modifier:Modifier){
         val end=briefUntil
@@ -4737,6 +4759,7 @@ class MainActivity : ComponentActivity() {
 
     private val passedRoadIds=mutableMapOf<String,Long>()
     private val recentNotices=linkedSetOf<String>()
+    private var routePaid=emptyList<RoadSpan>()
     private var roadData=RoadData()
     private var roadNotice by mutableStateOf<RoadNotice?>(null)
     private var roadLimit by mutableStateOf<Int?>(null)
@@ -4749,6 +4772,8 @@ class MainActivity : ComponentActivity() {
     private var roadToken=0
     private fun resetRoadInfo(){
         roadToken++
+        routePaid=emptyList()
+        signalPoints=emptyList()
         signalLastAt=0
         roadData=RoadData()
         roadLimit=null;overspeed=false;roadNotice=null;roadAlerts=emptyList();restHint=null
@@ -4757,16 +4782,16 @@ class MainActivity : ComponentActivity() {
         map.tollTracker=null
     }
     private fun loadWeather(){
-        live.refresh(setOf(Feed.WARNINGS),true,uiLanguage()=="ms",true)
+        live.refresh(setOf(Feed.WARNINGS),true,true)
     }
     private fun activeWeather():List<WeatherItem>{
         if(!fresh(Feed.WARNINGS))return emptyList()
         val now=malaysiaTime()
-        return live.alerts.filter{now>=it.from && now<it.until}
+        return live.alerts.filter{now>=it.from && now<it.until && (it.issued==null || it.issued<=now)}.map{it.localized(uiLanguage()=="ms")}
     }
-    private fun updateRoadNotice(fix:Location,progress:Double){
+    private fun updateRoadNotice(fix:Location,progress:Double,matched:Boolean){
         val busy=navAlert!=NavAlert.NONE || stopArrived || !guidanceReady || arrivalMark!=null ||
-            fix.accuracy>25 || !guidanceFollow
+            !matched || !guidanceFollow
         val list=mutableListOf<RoadNotice>()
         val data=roadData
         val active=data.limits.filter{trackedKm in it.first}.map{it.second}.distinct().singleOrNull()
@@ -4777,7 +4802,7 @@ class MainActivity : ComponentActivity() {
         val near=maneuvers.any{it.atKm-progress in -.02..max(.22,fix.speed*.012) &&
             it.type.lowercase(Locale.ROOT) !in listOf("depart","arrive","notification","continue")}
         if(roadLimit!=null){
-            data.limits.firstOrNull{it.first.start-trackedKm in .03.. .3 && it.second!=roadLimit}?.let{
+            data.nextLimit(trackedKm,roadLimit!!)?.let{
                 list.add(RoadNotice(Advisory.LIMIT,it.first.start-trackedKm,"${it.second} km/h"))
             }
         }
@@ -4836,7 +4861,7 @@ class MainActivity : ComponentActivity() {
         val km=trackedKm
         val rules=pack
         val tariffs=rules.fees.ifEmpty{live.tariffs}.takeIf{option("rates")}.orEmpty()
-        val basePaid=map.tollSegments
+        val basePaid=routePaid
         val corridor=(0..10).map{route.remainingPath(km+it*.30,0.0).first()}.distinct()
             .joinToString(","){"${number(it.lat)},${number(it.lon)}"}
         val nearby="(around:210,$corridor)"
@@ -4941,7 +4966,8 @@ class MainActivity : ComponentActivity() {
         for(li in 0 until legs.length()){
             val leg=legs.getJSONObject(li)
             leg.optJSONObject("annotation")?.optJSONArray("nodes")?.let{nodes->for(i in 0 until nodes.length())nodes.optLong(i).takeIf{it>0}?.let{routeNodes.add(it)}}
-            spine.addAll(leg.roadNodes())
+            val ids=leg.roadNodes()
+            if(ids.isNotEmpty() && spine.lastOrNull()==ids.first())spine.addAll(ids.drop(1)) else spine.addAll(ids)
             val steps=leg.getJSONArray("steps")
             var previousJunctions:List<RouteJunction> = emptyList()
             var previousStart=accumulatedKm
@@ -5022,6 +5048,7 @@ class MainActivity : ComponentActivity() {
         resetRoadInfo()
         map.route=option.path
         map.tollSegments=option.paid.map{RoadSpan(it.start*tracker!!.lengthKm/km.coerceAtLeast(.001),it.end*tracker!!.lengthKm/km.coerceAtLeast(.001))}
+        routePaid=map.tollSegments
         map.tollTracker=tracker
         map.tollProgress=0.0
         map.remainingRoute=null;map.routeUncertain=false;map.destination=selected?.point;map.approach=null
@@ -5515,9 +5542,12 @@ class MainActivity : ComponentActivity() {
         }
         if(remainingKm<=.5 || arrivalMark!=null)scanParking()
         if(remainingKm<=.2 && guidanceFollow && map.zoom>=17)updateDoorLabels(selected?.point?:p,map.zoom)
-        updateRoadNotice(location,routeProgress)
+        val gap=if(expected!=null && location.hasBearing() && location.hasSpeed() && location.speed>5f &&
+            (!location.hasBearingAccuracy() || location.bearingAccuracyDegrees<=30f))directionGap(expected,location.bearing.toDouble()) else null
+        val matched=roadEvidence(projection.distanceKm,location.accuracy,gap,complex)
+        updateRoadNotice(location,routeProgress,matched)
         if(arrivalMark==null)updateFuel(trackedKm,routeProgress) else fuelHint=null
-        if(roadNotice!=null || projection.distanceKm>.015 || (complex && location.accuracy>14) ||
+        if(roadNotice!=null || !matched ||
             fuelHint?.let{hint->roadData.elevated.any{hint.access.km in it} && !hint.access.exit}==true)fuelHint=null
         stopAtKm?.let{km->
             val left=(km-routeProgress).coerceAtLeast(0.0)

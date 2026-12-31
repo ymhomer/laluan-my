@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.3-alpha.3 · Build 38 — 2026-12-31
+
+### Forecasts and alerts
+
+- Separate district forecast periods, daily temperature range and retrieval age. Keep rain coverage and display each period in a full-width row. Before 06:00 MYT, show the daily forecast without selecting tonight.
+- Match numbered MET warnings to their own expiration, keep marine bulletins in the national directory and check district ambiguity across all nearby stations. Display concurrent warning types and honor withdrawals when their timestamps tie an active flood bulletin.
+- Keep station coordinates for district lookup for up to a day on cold starts. Exclude test stations and missing measurements. Estimate midpoint arrival from route step times.
+
+### Route evidence and updates
+
+- Treat route toll flags as possible charges. Check vehicle exemptions, direction, repeated nodes and road proximity. Require a mapped device for a camera distance. Avoid announcing a speed change across a gap.
+- Filter same-name street fallbacks against requested localities. Keep the Build 37 P001 defaults in the APK and distinguish patch verification failures from APK catalogue results.
+
 ## 0.9.3-alpha.2 · Build 37 — 2026-12-30
 
 ### Live information and guidance

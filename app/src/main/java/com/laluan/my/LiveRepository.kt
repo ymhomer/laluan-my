@@ -64,7 +64,7 @@ internal class LiveRepository(context:Context){
     }
 
     // Validate away from the UI thread. Only a fully parsed feed may replace its cache.
-    private fun parse(feed:Feed,raw:String,malay:Boolean):()->Unit=when(feed){
+    private fun parse(feed:Feed,raw:String):()->Unit=when(feed){
         Feed.FORECAST->{
             val rows=forecasts(JSONArray(raw))
             require(rows.any{it.date==malaysiaTime().toLocalDate()})
@@ -72,7 +72,7 @@ internal class LiveRepository(context:Context){
         }
         Feed.WARNINGS->{
             val array=JSONArray(raw)
-            val rows=weatherItems(array,malay)
+            val rows=weatherItems(array,false)
             require(rows.isNotEmpty() || (0 until array.length()).all{
                 array.optJSONObject(it)?.optString("heading_en").equals("No Advisory",true)
             })
@@ -94,16 +94,15 @@ internal class LiveRepository(context:Context){
         }
     }
 
-    fun refresh(enabled:Set<Feed>,online:Boolean,malay:Boolean,force:Boolean=false){
+    fun refresh(enabled:Set<Feed>,online:Boolean,force:Boolean=false){
         if(closed)return
         for(feed in enabled){
             val now=System.currentTimeMillis()
             val prior=states[feed]?:FeedState()
-            val backoff=(120000L shl (failures[feed]?:0).coerceIn(0,6)).coerceAtMost(feed.minutes*60000L)
+            val backoff=if((failures[feed]?:0)==0)60000L else (120000L shl (failures.getValue(feed)-1).coerceIn(0,6)).coerceAtMost(feed.minutes*60000L)
             if(prior.busy || now-(attempts[feed]?:0L) in 0L until (if(force)60000L else backoff))continue
             val initial=loaded.add(feed)
             if(!initial && (!online || (!force && prior.fresh(feed,now))))continue
-            if(online)attempts[feed]=now
             states[feed]=prior.copy(busy=true)
             worker.execute{
                 val file=AtomicFile(File(app.cacheDir,"live-"+feed.name+".json"))
@@ -111,18 +110,27 @@ internal class LiveRepository(context:Context){
                 var previous=prior
                 if(initial){
                     val restore=if(saved>0 && now-saved in 0..feed.minutes*120000L)
-                        runCatching{parse(feed,String(file.readFully(),Charsets.UTF_8),malay)}.getOrNull() else null
+                        runCatching{parse(feed,String(file.readFully(),Charsets.UTF_8))}.getOrNull() else null
+                    if(restore==null && feed==Feed.WATER && saved>0 && now-saved in 0..86400000L){
+                        // Coordinates remain useful offline. Never revive old measurements.
+                        val points=runCatching{stations(JSONArray(String(file.readFully(),Charsets.UTF_8)))
+                            .map{it.copy(level="",reading=null,metres=null)}}.getOrNull()
+                        if(!points.isNullOrEmpty())main.post{if(!closed)levels=points}
+                    }
                     if(restore!=null){
                         previous=FeedState(saved,cached=true)
-                        main.post{if(!closed)restore()}
+                        main.post{if(!closed){
+                            restore()
+                            states[feed]=previous.copy(busy=true)
+                        }}
                     }else if(feed==Feed.TOLLS){
-                        val built=runCatching{parse(feed,app.assets.open("rates-my.json").bufferedReader().use{it.readText()},malay)}.getOrNull()
+                        val built=runCatching{parse(feed,app.assets.open("rates-my.json").bufferedReader().use{it.readText()})}.getOrNull()
                         main.post{if(!closed)built?.invoke()}
                     }
                 }
-                val result=if(online && (force || !previous.fresh(feed,now)))runCatching{
+                val result=if(online && (force || !previous.fresh(feed,System.currentTimeMillis())))runCatching{
                     val raw=fetch(feed)
-                    val update=parse(feed,raw,malay)
+                    val update=parse(feed,raw)
                     runCatching{
                         val stream=file.startWrite()
                         try{stream.write(raw.toByteArray());file.finishWrite(stream)}
@@ -132,6 +140,7 @@ internal class LiveRepository(context:Context){
                 } else null
                 main.post{
                     if(!closed){
+                        if(result!=null)attempts[feed]=System.currentTimeMillis()
                         if(result!=null)failures[feed]=if(result.isSuccess)0 else (failures[feed]?:0)+1
                         result?.getOrNull()?.invoke()
                         states[feed]=if(result?.isSuccess==true)FeedState(System.currentTimeMillis())

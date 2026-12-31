@@ -86,7 +86,15 @@ internal object PlaceSearch {
             val road=words(request.street)
             val index=candidateWords.windowed(road.size).indexOfFirst{it==road}
             if(index<0)return null
-            if(kind=="Road" && nameWords!=road)return null
+            if(kind=="Road"){
+                if(nameWords!=road)return null
+                val locality=words(detail)
+                if(listOfNotNull(request.city,request.district).any{part->
+                        val tokens=words(part)
+                        tokens.isNotEmpty() && locality.windowed(tokens.size).none{it==tokens}
+                    })return null
+                if(expectedPostal!=null && locality.any{it.length==5 && it.all(Char::isDigit) && it!=expectedPostal})return null
+            }
             if(request.state!=null && !words(detail).containsAll(words(request.state)))return null
             if(kind!="Road" && candidateWords.getOrNull(index+road.size)?.firstOrNull()?.isDigit()==true &&
                 index+road.size<nameWords.size)return null
