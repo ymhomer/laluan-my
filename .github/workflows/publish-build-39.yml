@@ -1,0 +1,93 @@
+name: Publish signed Alpha 1 Build 39
+on:
+  push:
+    branches: ['release-publish/build-39']
+    paths: ['.github/workflows/publish-build-39.yml']
+permissions:
+  contents: write
+concurrency: publish-laluan-build-39
+jobs:
+  publish:
+    if: github.repository == 'ymhomer/laluan-my' && github.ref == 'refs/heads/release-publish/build-39'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify signed APK, upload to draft, verify asset and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import base64, hashlib, json, pathlib, subprocess
+          repo = "ymhomer/laluan-my"
+          base = "repos/" + repo + "/"
+          tag = "v0.9.4-alpha.1"
+          source = "13141dc8b63032bfb182d640aa931deeaa700c6d"
+          asset = "LaluanMY-v0.9.4-alpha.1-build39.apk"
+          digest = "05d107fbc8d9ee796713b513bacc6719914cf958d4145c420dc89f826188dde4"
+          parts = ["53ffff9865f80beafb0c2b5677e7348a704101e8", "4b7f1f417257e548ddd07d64b7b249655f662d46", "4d1f7fa426b7cca0bce43046f2eb02310f1dfaa0", "b2f8b3b03b466153fdc8521b18624ee566ed19fc", "eb53d8ff48c678eed8bf7feb674ea956f937c900", "f841610009e65bff9cdfef1677fed055f606fad7", "6ad930fc433860dc8c2ae75d23883f12d62e4c75", "64b6563db5be52943cccf1bd7a00b7fcb2703a6c", "7b43ff0bc3904c86b4060518d86702f601493ca6", "7756e35291290a0025e20da4e1d36c09255cf0b9", "797214c9e378fc461c366e3e1aaff1a796fb8a1e"]
+          notes = "### Drive Hub\n\n- Open the map menu for a weather summary, fuel prices, toll reference, road information, cameras, rest areas and your last saved parking location. During guidance the menu prioritises fuel, parking, assistance and route alerts. Weather, water and toll reminders open their own details.\n- Check weekly Ministry of Finance retail and subsidy prices, regional diesel, recent history and weekly changes. Retail is the default. Selecting a scheme does not confirm eligibility, remaining allowance, station acceptance or stock.\n- Estimate litres, spending and potential savings. Set consumption in L/100 km and review fuel cost from a route preview. Only explicitly entered tolls are added. Optional in-app price reminders appear on the idle map.\n- The app checks effective dates in Malaysia and excludes weekly change rows from prices. Estimates are unavailable when the current price is missing. Official data may change.\n\n### Price data and verification\n\n[Ministry of Finance via data.gov.my](https://data.gov.my/data-catalogue/fuelprice) \u00b7 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Weekly prices are filtered by effective date. Estimates assume one rate for the whole fill. Change the default 7.5 L/100 km under Trip cost.\n\nRelease build, lint, offline checks, official CSV replay, signer comparison and local APK reconstruction passed. Device and road testing are pending.\n\n### Installation\n\n**Download only the APK for manual installation.** Build 38 can use the smaller difference file through Settings \u2192 About \u2192 App updates. Android installation requires user approval. P001 is unchanged and only applies to Build 37.\n\nInstall **LaluanMY-v0.9.4-alpha.1-build39.apk** on Android 8.0 or later. Keep the existing installation to retain your data. The app checks for later updates from Build 31 onward.\n\nSHA-256\n\n    05d107fbc8d9ee796713b513bacc6719914cf958d4145c420dc89f826188dde4"
+
+          def api(endpoint, method="GET", data=None):
+              args = ["gh","api",base+endpoint,"-X",method]
+              if data is not None:
+                  args.extend(["--input","-"])
+              return json.loads(subprocess.check_output(args, input=json.dumps(data).encode() if data else None))
+
+          def validate(asset_info):
+              assert asset_info["state"] == "uploaded" and asset_info["name"] == asset
+              assert asset_info["size"] == 40632341 and asset_info["digest"] == "sha256:" + digest
+
+          def sha(data):
+              return hashlib.sha256(data).hexdigest()
+
+          assert api("git/commits/"+source)["tree"]["sha"] == "4273115b83bbb216f115045b3928052e826963be"
+          assert api("git/ref/heads/release-source/build-39")["object"]["sha"] == source
+          assert not any(r["tag_name"]==tag for r in api("releases?per_page=100"))
+          assert not api("git/matching-refs/tags/"+tag)
+          print("Source verified. Reading signed Build 38 and the binary patch.", flush=True)
+          subprocess.run(["gh","release","download","v0.9.3-alpha.3","-R",repo,"-p","LaluanMY-v0.9.3-alpha.3-build38.apk","-O","previous.apk"],check=True)
+          old = pathlib.Path("previous.apk").read_bytes()
+          assert sha(old)=="036d3b212e1c8788afdf412091f542a09fb54c85cf56d0d4c810c147ea440732"
+          patch = b"".join(base64.b64decode(api("git/blobs/"+p)["content"]) for p in parts)
+          assert sha(patch)=="3c2806d6bbf53e363268ea3ffe804af09241613916502435bc4fb604502557aa"
+          plan,changed = patch.split(b"\n",1)
+          apk = b"".join((old,changed)[i][offset:offset+n] for i,offset,n in json.loads(plan))
+          assert len(apk)==40632341 and sha(apk)==digest
+          pathlib.Path(asset).write_bytes(apk)
+          tools = sorted(pathlib.Path(__import__("os").environ["ANDROID_HOME"],"build-tools").glob("*/apksigner"))
+          def signer(file):
+              output = subprocess.check_output([tools[-1],"verify","--print-certs",file],text=True)
+              return [line for line in output.splitlines() if "certificate SHA-256 digest:" in line]
+          previous = signer("previous.apk")
+          assert len(previous)==1 and signer(asset)==previous
+          print("APK matches Build 39 and has the Build 38 signer. Preparing draft.", flush=True)
+          assert api("git/ref/heads/main")["object"]["sha"] == source
+          pathlib.Path("previous.apk").rename("previous.bin")
+          small = {'update.json': 'ewogICJzY2hlbWEiOiAxLAogICJ0YWciOiAidjAuOS40LWFscGhhLjEiLAogICJhcHAiOiAiY29tLmxhbHVhbi5teSIsCiAgInBhdGNoIjogewogICAgIm51bWJlciI6IDEsCiAgICAibW9kZSI6ICJjdW11bGF0aXZlIiwKICAgICJmaWxlIjogIkxhbHVhbk1ZLVAwMDEubG1wYXRjaCIsCiAgICAidHJhY2siOiAiQUxQSEEiLAogICAgIm1pbkJ1aWxkIjogMzcsCiAgICAibWF4QnVpbGQiOiAzNywKICAgICJzaXplIjogMjU5LAogICAgInNoYTI1NiI6ICIzZmZiMzRmNDkzYzVkNGNjOTEwNjZiODkyOTZlNjVlMzAxMzQ2ZWE4N2QzZWZjY2YwNDllOTA4NTk4M2U3NWNhIgogIH0sCiAgImRlbHRhIjogewogICAgImZyb21CdWlsZCI6IDM4LAogICAgInRhcmdldCI6ICIwNWQxMDdmYmM4ZDllZTc5NjcxM2I1MTNiYWNjNjcxOTkxNGNmOTU4ZDQxNDVjNDIwZGM4OWY4MjYxODhkZGU0IiwKICAgICJiYXNlIjogIjAzNmQzYjIxMmUxYzg3ODhhZmRmNDEyMDkxZjU0MmEwOWZiNTRjODVjZjU2ZDBkNGM4MTBjMTQ3ZWE0NDA3MzIiLAogICAgInNoYTI1NiI6ICIzYzI4MDZkNmJiZjUzZTM2MzI2OGVhM2ZmZTgwNGFmMDkyNDE2MTM5MTY1MDI0MzViYzRmYjYwNDUwMjU1N2FhIiwKICAgICJzaXplIjogNDEzOTQ5MQogIH0KfQo=', 'update.sig': 'MEYCIQDKj4fc5S4zD42knng40p0RedN9yVRPTtA2okx5Zuv1owIhAMsCS8YtvmcK5RA0J5g9urQ8p1ukrnZkwhvK3gYZ+m8B', 'LaluanMY-P001.lmpatch': 'ewogICJudW1iZXIiOiAxLAogICJub3RlIjogIlRpZ2h0ZXIgcm9hZCBtYXRjaGluZywgYSA3NTAgbSBwbGF6YSBhbGVydCBhbmQgYSB0ZWFsIGZvcmVjYXN0IGNhcmQuIiwKICAidG9sbE1ldHJlcyI6IDc1MCwKICAiY2FtZXJhTWV0cmVzIjogNTAwLAogICJ0b2xlcmFuY2UiOiAxMCwKICAicHJldmlld1NlY29uZHMiOiA1LAogICJoaWRkZW4iOiBbXSwKICAicGVyaW9kcyI6ICJzaG93IiwKICAiYWNjZW50IjogInRlYWwiLAogICJsYWJlbHMiOiB7fQp9Cg=='}
+          for name, data in small.items():
+              pathlib.Path(name).write_bytes(base64.b64decode(data))
+          pathlib.Path("build38-to-39.delta").write_bytes(patch)
+          for path in ["tests/audit_patch.py","patches/public.pub"]:
+              dest = pathlib.Path(path)
+              dest.parent.mkdir(exist_ok=True)
+              dest.write_bytes(base64.b64decode(api("contents/"+path+"?ref="+source)["content"]))
+          subprocess.run(["python3","tests/audit_patch.py",".",tag],check=True)
+          expected = {'LaluanMY-P001.lmpatch': 'sha256:3ffb34f493c5d4cc91066b89296e65e301346ea87d3efccf049e9085983e75ca', 'LaluanMY-v0.9.4-alpha.1-build39.apk': 'sha256:05d107fbc8d9ee796713b513bacc6719914cf958d4145c420dc89f826188dde4', 'build38-to-39.delta': 'sha256:3c2806d6bbf53e363268ea3ffe804af09241613916502435bc4fb604502557aa', 'update.json': 'sha256:1dd048b2d18f09207f32a58e917137d587ee4277ead6e083bfa6d3fb9d0ab9af', 'update.sig': 'sha256:bbede9bad101161f9ef77ea4c888f2b0d7224cb2d887a18bffd1dda58e596cb8'}
+          sizes = {'LaluanMY-P001.lmpatch': 259, 'LaluanMY-v0.9.4-alpha.1-build39.apk': 40632341, 'build38-to-39.delta': 4139491, 'update.json': 632, 'update.sig': 72}
+          def verify_files(info):
+              assert {x["name"]:x["size"] for x in info["assets"]}==sizes
+              assert len(info["assets"])==len(expected)
+              assert {x["name"]:x["digest"] for x in info["assets"] if x["state"]=="uploaded"}==expected
+              validate(next(x for x in info["assets"] if x["name"]==asset))
+          release = api("releases","POST",dict(tag_name=tag,target_commitish=source,name="Laluan MY v0.9.4-alpha.1 (Build 39)",draft=True,prerelease=True,make_latest="false",body=notes))
+          endpoint = "releases/" + str(release["id"])
+          assert release["draft"] and not release["assets"]
+          subprocess.run(["gh","release","upload",tag,*expected,"-R",repo],check=True)
+          draft = api(endpoint)
+          assert draft["draft"] and draft["tag_name"]==tag and draft["target_commitish"]==source and draft["prerelease"]
+          verify_files(draft)
+          assert api("git/ref/heads/main")["object"]["sha"] == source
+          published = api(endpoint,"PATCH",dict(draft=False,prerelease=True,make_latest="false"))
+          assert published["published_at"] and not published["draft"] and published["prerelease"]
+          verify_files(published)
+          print(published["html_url"])
