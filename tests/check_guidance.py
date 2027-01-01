@@ -27,7 +27,9 @@ assert f"Build {project['build']}" in readme.splitlines()[4]
 assert f"such as `v{project['version']}`" in readme
 assert history.partition("\n")[2].strip() in readme
 assert f"Build {project['build']}" in (root / "DEVICE-TESTS.md").read_text(encoding="utf-8").splitlines()[2]
-labels = (src / "Language.kt").read_text(encoding="utf-8").split('LABELS="""')[1].split('"""')[0]
+blocks = re.findall(r'const val \w+_LABELS="""(.*?)"""', (src / "Language.kt").read_text(encoding="utf-8"), re.S)
+assert blocks and all(len(block.encode("utf-8")) < 60000 for block in blocks)
+labels = "\n".join(blocks)
 keys = set()
 for line in labels.splitlines():
     cells = line.split("|")
@@ -49,7 +51,7 @@ classpath = os.pathsep.join(str(item) for item in [
     *lib.glob("kotlin-stdlib-*.jar"), sdk / "platforms/android-36/android.jar"
 ])
 sources = [
-    "RoadPolicy", "RouteProgress", "TripHistory", "GuidancePresentation", "RerouteDirection",
+    "FuelPrices", "RoadPolicy", "RouteProgress", "TripHistory", "GuidancePresentation", "RerouteDirection",
     "FuelGuidance", "UsualRoute", "SharedDestination", "PlusCode", "PlaceSearch",
     "Language", "TripEdit", "TripActions", "SmartDrive", "CommutePolicy", "ForegroundRecovery", "ReleasePolicy", "JunctionGuidance", "TripExport",
 ]
@@ -78,7 +80,7 @@ with TemporaryDirectory() as directory:
         "-no-stdlib", "-no-reflect", "-classpath", dependencies, "-d", road_jar,
         src / "RoadPolicy.kt", src / "RouteProgress.kt", src / "RoadData.kt",
         src / "PatchPolicy.kt", src / "LiveData.kt", src / "LiveOverview.kt", src / "PlaceSearch.kt", src / "DoorSearch.kt",
-        fixtures / "Adapter.kt", fixtures / "Fixtures.kt", src / "LiveRepository.kt",
+        fixtures / "Adapter.kt", fixtures / "Fixtures.kt", src / "LiveRepository.kt", src / "FuelPrices.kt",
         *sorted((root / "tests/live").glob("*.kt")),
     ], check=True)
     subprocess.run(["java", "-cp", str(road_jar) + os.pathsep + dependencies,

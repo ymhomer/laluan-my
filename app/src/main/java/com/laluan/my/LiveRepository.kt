@@ -17,6 +17,7 @@ internal enum class Feed(val title:String,val minutes:Int,val url:String){
     WARNINGS("MET Malaysia · Alerts",10,"https://api.data.gov.my/weather/warning/?limit=100"),
     WATER("JPS · Water levels",15,"https://publicinfobanjir.water.gov.my/wp-content/themes/enlighten/data/latestreadingstrendabc.json"),
     FLOOD("JPS · Flood forecast",15,"https://publicinfobanjir.water.gov.my/wp-content/themes/enlighten/query/getdisse.php"),
+    FUEL("MOF · data.gov.my",360,"https://storage.data.gov.my/commodities/fuelprice.csv"),
     TOLLS("LATAR · Class 1",1440,"https://raw.githubusercontent.com/ymhomer/laluan-my/main/app/src/main/assets/rates-my.json")
 }
 
@@ -36,6 +37,7 @@ internal class LiveRepository(context:Context){
     var alerts by mutableStateOf<List<WeatherItem>>(emptyList());private set
     var levels by mutableStateOf<List<Station>>(emptyList());private set
     var floods by mutableStateOf<List<FloodBulletin>>(emptyList());private set
+    var fuel by mutableStateOf<List<FuelWeek>>(emptyList());private set
     var tariffs by mutableStateOf<List<Tariff>>(emptyList());private set
     private fun fetch(feed:Feed):String{
         val c=URL(feed.url).openConnection() as HttpURLConnection
@@ -88,12 +90,22 @@ internal class LiveRepository(context:Context){
             val entries=floodBulletins(JSONArray(raw))
             ({floods=entries})
         }
+        Feed.FUEL->{
+            val rows=fuelWeeks(raw,malaysiaTime().toLocalDate())
+            ({fuel=rows})
+        }
         Feed.TOLLS->{
             val table=rates(JSONObject(raw))
             ({tariffs=table})
         }
     }
 
+    private fun reusable(feed:Feed,state:FeedState,now:Long):Boolean{
+        if(!state.fresh(feed,now))return false
+        if(feed!=Feed.FUEL)return true
+        val day=malaysiaTime().toLocalDate()
+        return fuel.firstOrNull()?.valid(day)==true
+    }
     fun refresh(enabled:Set<Feed>,online:Boolean,force:Boolean=false){
         if(closed)return
         for(feed in enabled){
@@ -102,14 +114,15 @@ internal class LiveRepository(context:Context){
             val backoff=if((failures[feed]?:0)==0)60000L else (120000L shl (failures.getValue(feed)-1).coerceIn(0,6)).coerceAtMost(feed.minutes*60000L)
             if(prior.busy || now-(attempts[feed]?:0L) in 0L until (if(force)60000L else backoff))continue
             val initial=loaded.add(feed)
-            if(!initial && (!online || (!force && prior.fresh(feed,now))))continue
+            if(!initial && (!online || (!force && reusable(feed,prior,now))))continue
+            val reusableForRefresh=reusable(feed,prior,now)
             states[feed]=prior.copy(busy=true)
             worker.execute{
                 val file=AtomicFile(File(app.cacheDir,"live-"+feed.name+".json"))
                 val saved=file.baseFile.lastModified()
                 var previous=prior
                 if(initial){
-                    val restore=if(saved>0 && now-saved in 0..feed.minutes*120000L)
+                    val restore=if(saved>0 && now-saved in 0..(if(feed==Feed.FUEL)604800000L else feed.minutes*120000L))
                         runCatching{parse(feed,String(file.readFully(),Charsets.UTF_8))}.getOrNull() else null
                     if(restore==null && feed==Feed.WATER && saved>0 && now-saved in 0..86400000L){
                         // Coordinates remain useful offline. Never revive old measurements.
@@ -128,7 +141,8 @@ internal class LiveRepository(context:Context){
                         main.post{if(!closed)built?.invoke()}
                     }
                 }
-                val result=if(online && (force || !previous.fresh(feed,System.currentTimeMillis())))runCatching{
+                val useCache=if(initial)previous.fresh(feed,System.currentTimeMillis()) else reusableForRefresh
+                val result=if(online && (force || !useCache))runCatching{
                     val raw=fetch(feed)
                     val update=parse(feed,raw)
                     runCatching{

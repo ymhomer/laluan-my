@@ -302,9 +302,12 @@ class MainActivity : ComponentActivity() {
     private var changeScroll=androidx.compose.foundation.lazy.LazyListState()
     private fun pendingStops()=listOfNotNull(viaStop)+queuedStops
     private fun panel(name:String,large:Boolean=true){
-        quickMenu=false
         if(quickPanel==null)panelStack=emptyList()
-        if(quickPanel!=name)quickPanel?.let{panelStack=panelStack+(it to sheetExpanded)}
+        // Fuel results and prices link to each other. Keep Back finite across repeated switches.
+        if(quickPanel!=name)quickPanel?.let{
+            val previous=panelStack.indexOfLast{entry->entry.first==name}
+            panelStack=if(previous>=0)panelStack.take(previous) else panelStack+(it to sheetExpanded)
+        }
         sheetExpanded=large
         quickPanel=name
     }
@@ -313,7 +316,6 @@ class MainActivity : ComponentActivity() {
         panelStack=emptyList()
         facilityGeneration++
         quickPanel=null
-        quickMenu=false
         sheetExpanded=false
     }
     private fun panelBack(){
@@ -368,7 +370,6 @@ class MainActivity : ComponentActivity() {
         changeQuery=initial.take(4096)
         lastQuery=null;lastPlaces=emptyList()
         closeChange()
-        quickMenu=false
         placeAction=action
         changeScroll=androidx.compose.foundation.lazy.LazyListState()
         searchReturn=true
@@ -908,7 +909,7 @@ class MainActivity : ComponentActivity() {
     private var sharedRoute by mutableStateOf<SharedDestination.Result?>(null)
     private var sharedOriginName: String? = null
     private fun openShared(result:SharedDestination.Result){
-        sharedPending=null;shareError="";quickPanel=null;quickMenu=false;assignPlace=null;favoriteEdit=null
+        sharedPending=null;shareError="";quickPanel=null;assignPlace=null;favoriteEdit=null
         if(result.start!=null && result.point!=null){
             discardTrip()
             finishLocation()
@@ -1384,7 +1385,7 @@ class MainActivity : ComponentActivity() {
     private val departureMotion=DepartureMotion()
     private fun idleMap()=currentMode=="Map" && !guidance && !routeBusy && !recovering &&
         !resumeGuidance && !restoreGuidancePending && !restorePreviewPending && savedTrip==null &&
-        arrivalSummary==null && selected==null && markerSelected==null && !quickMenu && quickPanel==null &&
+        arrivalSummary==null && selected==null && markerSelected==null && quickPanel==null &&
         sourceView==null && !historyOpen && sharedPending==null && !shareBusy && shareError.isBlank() &&
         !changeOpen && !searchBusy && !launchShared && !routeStepsOpen && !manualOrigin && assignPlace==null &&
         returningToCar==null
@@ -1850,7 +1851,6 @@ class MainActivity : ComponentActivity() {
     }
     private var navAlert by mutableStateOf(NavAlert.NONE)
     private var toolsRevealed by mutableStateOf(true)
-    private var quickMenu by mutableStateOf(false)
     private var quickPanel by mutableStateOf<String?>(null)
     private var sheetExpanded by mutableStateOf(false)
     private var viaStop by mutableStateOf<Place?>(null)
@@ -2303,7 +2303,7 @@ class MainActivity : ComponentActivity() {
         val mode=currentMode
         val nearby=quickPanel=="Nearby"
         val pins=guidance && arrivalMark!=null && !parkedHere && parkingDestination==null &&
-            quickPanel==null && !liveSummary && !quickMenu && review.isEmpty() && !routeStepsOpen && !changeOpen &&
+            quickPanel==null && !liveSummary && review.isEmpty() && !routeStepsOpen && !changeOpen &&
             proposedPlace==null && option("parkingPins")
         LaunchedEffect(pins,parkingList){
             map.parking(if(pins)parkingList.mapNotNull{it.point} else emptyList())
@@ -2371,7 +2371,7 @@ class MainActivity : ComponentActivity() {
                 countdown=null
             }
         }
-        BackHandler(enabled=historyOpen || arrivalSummary!=null || sourceView!=null || mode!="Map" || selected!=null || quickPanel!=null || quickMenu || routeStepsOpen || markerSelected!=null ){handleBack()}
+        BackHandler(enabled=historyOpen || arrivalSummary!=null || sourceView!=null || mode!="Map" || selected!=null || quickPanel!=null || routeStepsOpen || markerSelected!=null ){handleBack()}
         Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
             // Keep the last system-defined navigation area even during a transient bar hide.
             // The union takes the maximum per edge. Child sheets handle the keyboard separately.
@@ -2517,7 +2517,7 @@ class MainActivity : ComponentActivity() {
                     Text("Laluan MY",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold,maxLines=1)
                     Text(if(commutePending && departureState==Departure.WAIT)tr("Waiting for a fresh location") else locationLabel.text,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
-                if(currentMode=="Map")IconButton(onClick={quickMenu=false;markerSelected=null;openHistory()},modifier=Modifier.size(44.dp)){
+                if(currentMode=="Map")IconButton(onClick={markerSelected=null;openHistory()},modifier=Modifier.size(44.dp)){
                     Icon(painterResource(R.drawable.ic_history),tr("Trip history"),tint=MaterialTheme.colorScheme.primary)
                 }
                 Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){
@@ -2599,24 +2599,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun QuickMenuPill(){
-        if(guidance){
-            MapControl({toolsRevealed=true;panel("Quick tools",false)}){Icon(Icons.Default.Menu,tr("Quick tools"))}
-            return
-        }
-        Surface(Modifier,shape=RoundedCornerShape(28.dp),shadowElevation=4.dp,color=MaterialTheme.colorScheme.surface){
-            Row(Modifier.animateContentSize(spring(stiffness=Spring.StiffnessMediumLow)),verticalAlignment=Alignment.CenterVertically){
-                if(quickMenu){
-                    val entries=listOf("R&R" to Icons.Default.Place,"Live Cam" to Icons.Default.PlayArrow,"Traffic" to Icons.Default.Info,"SOS" to Icons.Default.Warning)
-                    entries.forEach{(mode,icon)->
-                        Column(Modifier.width(54.dp).clickable{quickMenu=false;quickPanel=mode;sheetExpanded=false;if(mode=="R&R")findRest()}.padding(vertical=8.dp),horizontalAlignment=Alignment.CenterHorizontally){
-                            Icon(icon,mode,tint=MaterialTheme.colorScheme.primary)
-                            Text(tr(mode),style=MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                }
-                IconButton(onClick={quickMenu=!quickMenu}){if(quickMenu)Icon(Icons.Default.Close,"Close menu") else Icon(painterResource(R.drawable.ic_menu),"Quick menu",tint=MaterialTheme.colorScheme.primary)}
-            }
-        }
+        MapControl({toolsRevealed=true;openLive()}){Icon(Icons.Default.Menu,tr("Drive Hub"))}
     }
     @Composable
     private fun BoxScope.HomeOverlay(){
@@ -2641,10 +2624,8 @@ class MainActivity : ComponentActivity() {
         }
         if(!showNearbyStrip){
             Row(Modifier.align(Alignment.CenterEnd).padding(end=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)){
-                if(quickMenu)QuickMenuPill()else{
-                    QuickMenuPill();NearbyControl(44.dp)
-                    MapControl({requestLocation()}){Icon(painterResource(R.drawable.ic_locate),"Current location")}
-                }
+                QuickMenuPill();NearbyControl(44.dp)
+                MapControl({requestLocation()}){Icon(painterResource(R.drawable.ic_locate),"Current location")}
             }
         }else Column(Modifier.align(Alignment.CenterEnd).padding(end=12.dp),horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(6.dp)){
             QuickMenuPill()
@@ -2760,6 +2741,16 @@ class MainActivity : ComponentActivity() {
                     val toll=routeOptions.getOrNull(activeOption)?.toll?:TollState.UNKNOWN
                     Text(tr(toll.title)+" · "+tr("No live traffic"),style=MaterialTheme.typography.labelMedium,
                         fontWeight=FontWeight.Bold,color=if(toll==TollState.PAID)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    if(option("fuelRates") && commuting==null && routeLengthKm>0){
+                        val price=currentWeeks().firstOrNull()?.sen?.get(fuelSelection())
+                        val per100=decimalEntry(consumption(),100)
+                        if(price!=null && per100!=null){
+                            val cost=fillEstimate(tripLitres(routeLengthKm.toBigDecimal(),per100),false,price,null)
+                            Text(tr("Estimated fuel")+" · "+cost.cost.moneyText()+" · "+pumpSummary(),
+                                Modifier.clickable{cancelCountdown();panel("Trip cost")}.padding(vertical=4.dp),
+                                color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelMedium)
+                        }
+                    }
                     if(routeOriginApproximate)Text(if(commuting!=null)tr("Waiting for precise GPS") else "Estimated from approximate location. Guidance waits for precise GPS.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.error)
                 }
                 FilledTonalIconButton(onClick={selected?.let{beginPin(it,"RoutePreview")}},modifier=Modifier.size(44.dp)){Icon(Icons.Default.Edit,tr("Adjust pin"))}
@@ -3062,7 +3053,7 @@ class MainActivity : ComponentActivity() {
             val compact=maxHeight<380.dp
             val panelWidth=(maxWidth*.36f).coerceIn(272.dp,360.dp)
             val overlay=quickPanel!=null || changeOpen || review.isNotEmpty() || proposedPlace!=null || pickingPoint || routeStepsOpen || arrivalDetails!=null
-            val right=quickPanel in listOf("Quick tools","Navigation audio","Sound effects")
+            val right=quickPanel in listOf("Drive Hub","Navigation audio","Sound effects")
             LaunchedEffect(overlay,landscape,right,sheetExpanded,maxWidth,maxHeight){
                 val amount=if(!overlay || pickingPoint)0f else if(landscape).56f else if(sheetExpanded || changeOpen).78f else .54f
                 map.setSheetInsets(if(landscape)amount else 0f,if(landscape)0f else amount,right)
@@ -3082,7 +3073,7 @@ class MainActivity : ComponentActivity() {
             val controlsOffset=if(landscape)8.dp else controlsHeight+10.dp
             var guidanceHeight by remember(landscape){mutableStateOf(108.dp)}
             val middle=Modifier.fillMaxSize().padding(top=guidanceHeight+16.dp,bottom=controlsHeight+16.dp)
-            if(showFuel && !quickMenu && landscape && maxHeight>=272.dp && maxWidth-panelWidth>=240.dp)
+            if(showFuel && landscape && maxHeight>=272.dp && maxWidth-panelWidth>=240.dp)
                 fuelHint?.let{FuelBadge(it,Modifier.align(Alignment.CenterStart).padding(start=panelWidth+18.dp,end=10.dp))}
             if(landscape){
                 val topCardLimit=(maxHeight-24.dp-controlsHeight).coerceAtLeast(48.dp)
@@ -3095,7 +3086,7 @@ class MainActivity : ComponentActivity() {
                 val space=maxHeight-guidanceHeight-controlsHeight-32.dp
                 Box(middle){
                     val edge=if(leftHand)Alignment.CenterStart else Alignment.CenterEnd
-                    if(showFuel && !quickMenu && space>=158.dp)fuelHint?.let{
+                    if(showFuel && space>=158.dp)fuelHint?.let{
                         FuelBadge(it,Modifier.align(if(leftHand)Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal=10.dp))
                     }
                     Box(Modifier.align(edge).padding(horizontal=8.dp)){DriveRail(space,false)}
@@ -3248,11 +3239,11 @@ class MainActivity : ComponentActivity() {
             else->mode
         }
         val close:()->Unit={if(whileDriving)closePanels() else showMode("Map")}
-        val full=!guidance && mode !in listOf("Map attribution","Nearby","R&R","Live Cam","Traffic","SOS","Quick tools")
+        val full=!guidance && mode !in listOf("Map attribution","Nearby","R&R","Live Cam","Traffic","SOS","Drive Hub")
         LaluanSheet(tr(title),::tr,close,if(panelStack.isEmpty())null else ::panelBack,
             expanded=sheetExpanded,resize={sheetExpanded=it},full=full,
-            compact=mode in listOf("Trip actions","Navigation audio","Quick tools"),
-            right=mode in listOf("Navigation audio","Sound effects","Quick tools")){
+            compact=mode in listOf("Trip actions","Navigation audio","Drive Hub"),
+            right=mode in listOf("Navigation audio","Sound effects","Drive Hub")){
             val depth=panelStack.size
             AnimatedContent(mode to depth,transitionSpec={
                 val sign=if(targetState.second>=initialState.second)1 else -1
@@ -3282,14 +3273,9 @@ class MainActivity : ComponentActivity() {
                         "Manage stops"->StopEditor()
                         "Trip actions"->TripActionsPanel()
                         "Navigation audio"->AudioPanel()
-                        "Quick tools"->Page{
-                            ActionGroup{
-                                ActionRow(Icons.Default.PlayArrow,tr("Highway cameras")){panel("Live Cam")}
-                                ActionRow(Icons.Default.Info,tr("Traffic info")){panel("Traffic")}
-                                ActionRow(Icons.Default.Warning,tr("Roadside assistance")){panel("SOS")}
-                                ActionRow(Icons.Default.Settings,tr("Settings")){panel("Settings")}
-                            }
-                        }
+                        "Drive Hub"->Page{Hub()}
+                        "Fuel prices","Trip cost","Fuel calculator"->Page{FuelPanel(page)}
+                        "Weather","Water levels","Sources","Route alerts","Toll rates"->Page{HubDetails(page)}
                         else->PreferencePage(page)
                     }
                 }
@@ -3933,7 +3919,7 @@ class MainActivity : ComponentActivity() {
             else->null
         }
         val left=hint.access.side=="Left"
-        Surface(modifier.size(48.dp).clickable{automaticFuel.firstOrNull{it.access==hint.access}?.let{chooseFacility(it)}},
+        Surface(modifier.size(48.dp).clickable{automaticFuel.firstOrNull{it.access==hint.access}?.let{chooseFacility(it,true)}},
             shape=RoundedCornerShape(12.dp),shadowElevation=4.dp,color=MaterialTheme.colorScheme.surface){
             Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
                 if(brand==null)Icon(painterResource(R.drawable.ic_fuel),hint.name,Modifier.size(22.dp))
@@ -3968,10 +3954,10 @@ class MainActivity : ComponentActivity() {
             else->number(km,1)+" km · "+tr("Straight-line distance · access unverified")
         }
     }
-    private fun chooseFacility(choice:FuelChoice){
+    private fun chooseFacility(choice:FuelChoice,isFuel:Boolean=facilityType=="Fuel"){
         if(!guidance){closePanels();selectDestination(choice.place,true);return}
         closeChange()
-        placeHint=describe(choice)
+        placeHint=describe(choice)+if(isFuel && pumpSummary().isNotEmpty())" · "+pumpSummary()+" · "+tr("Weekly rates, not station quotes.") else ""
         proposedPlace=choice.place
     }
     @Composable
@@ -3998,6 +3984,9 @@ class MainActivity : ComponentActivity() {
             }
             if(facilityStatus=="Checking road access…")LinearProgressIndicator(Modifier.fillMaxWidth())
             LazyColumn(Modifier.weight(1f),state=facilityScroll){
+                if(facilityType=="Fuel" && option("fuelRates"))item{
+                    ActionRow(Icons.Default.Info,tr("Fuel prices"),pumpSummary().ifEmpty{tr("Current prices unavailable")}){panel("Fuel prices")}
+                }
                 items(fuelChoices.size){index->
                     val choice=fuelChoices[index]
                     val place=choice.place
@@ -4430,6 +4419,7 @@ class MainActivity : ComponentActivity() {
         if(option("waterLevels") || option("forecast") || option("rainWarnings") || option("floodAlerts"))add(Feed.WATER)
         if(option("floodAlerts"))add(Feed.FLOOD)
         if(option("rates"))add(Feed.TOLLS)
+        if(option("fuelRates"))add(Feed.FUEL)
     }
     private fun fresh(feed:Feed):Boolean{
         liveClock
@@ -4442,6 +4432,20 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable private fun LiveEffects(){
+        LaunchedEffect(screenResumed,live.fuel,preferenceRevision,guidance,currentMode,quickPanel,countdown,liveClock){
+            if(screenResumed && !guidance && currentMode=="Map" && quickPanel==null && countdown==null &&
+                !commutePending && idleMap() && option("weeklyFuel",false)){
+                val rows=currentWeeks()
+                val change=weekChange(rows,fuelSelection())
+                if(change!=null && change!=0){
+                    val key=rows.first().date.toEpochDay()
+                    if(settings.getLong("fuelSeenDate",0L)<key){
+                        settings.edit{putLong("fuelSeenDate",key)}
+                        toast(pumpSummary()+" · "+tr("Weekly change")+" "+(if(change>0)"+" else "−")+kotlin.math.abs(change).priceText())
+                    }
+                }
+            }
+        }
         LaunchedEffect(screenResumed,preferenceRevision){
             while(screenResumed){
                 liveClock=System.currentTimeMillis()
@@ -4518,25 +4522,25 @@ class MainActivity : ComponentActivity() {
         Advisory.LIMIT->item.detail.substringBefore(" ")
         else->if(item.distance>0)turnDistance(item.distance).replace(" ","") else ""
     }
-    private fun openLive(){cancelCountdown();panel("Live information")}
+    private fun openLive(){cancelCountdown();panel("Drive Hub",false)}
 
     @Composable private fun DriveRail(space:androidx.compose.ui.unit.Dp,wide:Boolean){
         preferenceRevision
         val alerts=activeTiles()
         val hidden=hideTools && !toolsRevealed && guidanceFollow
-        val buttons=if(hidden || quickMenu)1 else if(navAlert==NavAlert.NETWORK || navAlert==NavAlert.OFF_ROUTE)4 else 3
+        val buttons=if(hidden)1 else if(navAlert==NavAlert.NETWORK || navAlert==NavAlert.OFF_ROUTE)4 else 3
         val rows=((space.value+5)/53).toInt().coerceAtLeast(1)
         val single=!wide && rows>=buttons+minOf(4,alerts.size)
         val (shown,extra)=tilesFor(if(single)rows-buttons else rows,alerts)
         @Composable fun badges(){
             shown.forEach{item->
                 AlertTile(item.type,tileLabel(item),tr(item.type.title)+" "+item.detail){
-                    if(item.type==Advisory.PARKING)openNearby("Parking") else openLive()
+                    hubDestination(alertDestination(item.type))
                 }
             }
-            if(extra>0)AlertTile(null,"+$extra",tr("Navigation alerts")){openLive()}
+            if(extra>0)AlertTile(null,"+$extra",tr("Navigation alerts")){panel("Route alerts")}
         }
-        @Composable fun controls(){QuickMenuPill();if(!quickMenu)GuidanceButtons()}
+        @Composable fun controls(){QuickMenuPill();GuidanceButtons()}
         val gap=Arrangement.spacedBy(5.dp)
         if(single)Column(verticalArrangement=gap){badges();controls()}
         else if(rows>=buttons)Row(horizontalArrangement=gap){
@@ -4557,6 +4561,8 @@ class MainActivity : ComponentActivity() {
             state.busy->"…"
             f==Feed.TOLLS && state.time==0L && live.tariffs.isNotEmpty()->tr("Built-in rates")
             state.time==0L && state.failed->tr("Unavailable")
+            f==Feed.FUEL && currentWeeks().isEmpty()->tr("Current prices unavailable")
+            f==Feed.FUEL->(if(state.failed)tr("Refresh failed")+" · " else "")+tr("Fetched at")+" "+time
             state.time>0L && !fresh(f)->tr("Outdated")+" · "+time
             state.time<=0L->"—"
             else->(if(state.failed)tr("Refresh failed")+" · " else "")+when(age){
@@ -4584,11 +4590,12 @@ class MainActivity : ComponentActivity() {
                     mark(Advisory.RAIN,"MET "+(if(day==null)"—" else day.low.toString()+"–"+day.high+"°")+(if(here?.warning!=null)" !" else ""))
                 if(option("waterLevels") || Feed.FLOOD in enabled)
                     mark(Advisory.WATER,"JPS "+(if(conditions.water.isNotEmpty() || here?.flood!=null)"!" else if(here!=null && fresh(Feed.WATER) && (Feed.FLOOD !in enabled || fresh(Feed.FLOOD)))"·" else "—"))
-                if(guidance && navAlert==NavAlert.NONE && Feed.TOLLS in enabled && roadAlerts.any{it.type==Advisory.TOLL})mark(Advisory.TOLL,tr("Toll"))
-                val stamp=enabled.mapNotNull{feed->live.states[feed]?.time?.takeIf{fresh(feed) && feed!=Feed.TOLLS}}.minOrNull()
-                if(stamp!=null)Text(java.time.Instant.ofEpochMilli(stamp).atZone(java.time.ZoneId.of("Asia/Kuala_Lumpur")).format(shortTime).takeLast(5),
-                    Modifier.weight(1f,fill=false),fontSize=10.sp,lineHeight=14.sp,maxLines=1)
-                Icon(Icons.Default.Info,tr("Live information"),Modifier.size(14.dp))
+                val price=pumpSummary()
+                if(price.isNotEmpty() && here?.warning==null && here?.flood==null && conditions.water.isEmpty()){
+                    Icon(painterResource(R.drawable.ic_fuel),tr("Fuel prices"),Modifier.size(15.dp))
+                    Text(price,Modifier.weight(1f,fill=false),fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
+                Icon(Icons.Default.Info,tr("Drive Hub"),Modifier.size(14.dp))
             }
         }
     }
@@ -4657,62 +4664,167 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @Composable private fun Information(){
-        var sources by remember{mutableStateOf(false)}
-        var prices by remember{mutableStateOf(false)}
-        var controls by remember{mutableStateOf(false)}
+    private fun fuelSelection():PumpRate{
+        preferenceRevision
+        return PumpRate.entries.firstOrNull{it.name==settings.getString("pumpRate",null)}?:PumpRate.PETROL
+    }
+    private fun currentWeeks():List<FuelWeek>{
+        liveClock
+        preferenceRevision
+        if(!option("fuelRates"))return emptyList()
+        return live.fuel.takeIf{it.firstOrNull()?.valid(malaysiaTime().toLocalDate())==true}.orEmpty()
+    }
+    private fun pumpSummary():String{
+        val rate=fuelSelection()
+        val value=currentWeeks().firstOrNull()?.sen?.get(rate)?:return ""
+        return rate.grade+" "+rate.scheme.let{if(it.isEmpty())"" else "$it* "}+value.priceText()+"/L"
+    }
+    private fun consumption()=settings.getString("litres100","7.5")?:"7.5"
+    private fun hubDestination(key:String){
+        when(key){
+            "Fuel","Parking"->if(key=="Fuel" && facilityType=="Fuel" && panelStack.lastOrNull()?.first=="Nearby")panelBack() else openNearby(key)
+            "R&R"->{panel(key,false);findRest()}
+            "Find my car"->parked?.let{locateCar(it)}?:panel("Last parking")
+            else->panel(key)
+        }
+    }
+    private fun alertDestination(type:Advisory)=when(type){
+        Advisory.WEATHER,Advisory.RAIN->"Weather"
+        Advisory.FLOOD,Advisory.WATER->"Water levels"
+        Advisory.TOLL,Advisory.PAID->"Toll rates"
+        Advisory.PARKING->"Parking"
+        Advisory.REST->"R&R"
+        else->"Route alerts"
+    }
+    @Composable private fun Hub(){
+        preferenceRevision
+        val top=activeTiles().firstOrNull()
+        val here=conditions.zones.firstOrNull{it.section=="Current location"}
+        val day=here?.prediction
+        val highlight=top?.takeIf{guidance || it.type!=Advisory.RAIN}
+        val urgent=highlight?.type in setOf(Advisory.WATER,Advisory.WEATHER,Advisory.FLOOD,Advisory.CLOSED,Advisory.SPEED)
+        if(highlight!=null || day!=null){
+            val dest=highlight?.let{alertDestination(it.type)}?:"Weather"
+            Surface(onClick={hubDestination(dest)},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp),
+                color=if(urgent)MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer){
+                Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                    DriveGlyph(highlight?.type?:Advisory.RAIN,LocalContentColor.current,Modifier.size(26.dp))
+                    Column(Modifier.weight(1f)){
+                        Text(highlight?.let{tr(it.type.title)}?:here?.district.orEmpty(),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+                        Text(highlight?.detail?:day?.let{it.low.toString()+"–"+it.high+" °C · "+tr("Daily range")}.orEmpty(),style=MaterialTheme.typography.bodyMedium)
+                    }
+                    Icon(Icons.Default.KeyboardArrowRight,null)
+                }
+            }
+        }
+        val entries=if(guidance)listOf("Fuel","Parking","SOS","Weather","Water levels","Toll rates","Route alerts","Navigation audio","R&R")
+            else listOf("Fuel prices","Toll rates","Traffic","Weather","Water levels","Live Cam")
+        HubGrid(entries,::tr,::hubDestination)
+        if(!guidance){
+            SectionTitle(tr("Tools"))
+            ActionGroup{
+                ActionRow(Icons.Default.Edit,tr("Fuel calculator"),pumpSummary()){panel("Fuel calculator")}
+                ActionRow(Icons.Default.List,tr("Trip cost"),consumption()+" L/100 km"){panel("Trip cost")}
+                ActionRow(Icons.Default.Place,tr("Find my car"),parked?.note.orEmpty()){hubDestination("Find my car")}
+                ActionRow(Icons.Default.Place,tr("Rest & service areas")){hubDestination("R&R")}
+            }
+        }
+        ActionGroup{
+            if(guidance){
+                ActionRow(Icons.Default.Info,tr("Traffic info")){panel("Traffic")}
+                ActionRow(Icons.Default.PlayArrow,tr("Highway cameras")){panel("Live Cam")}
+            }else ActionRow(Icons.Default.Warning,tr("Roadside assistance")){panel("SOS")}
+            ActionRow(Icons.Default.Info,tr("Sources"),"MET · JPS · MOF · LATAR"){panel("Sources")}
+            ActionRow(Icons.Default.Settings,tr("Settings")){panel("Settings")}
+        }
+    }
+    @Composable private fun FuelPanel(page:String){
+        preferenceRevision
+        if(!option("fuelRates")){SmartSwitch("fuelRates",tr("Fuel prices"));return}
+        PriceTools(if(guidance)"Fuel prices" else page,currentWeeks(),fuelSelection(),option("dieselEast",false),
+            consumption(),if(currentMode=="RoutePreview")routeLengthKm else 0.0,feedTime(Feed.FUEL),guidance,::tr,
+            {rate,east,efficiency->
+                settings.edit{putString("pumpRate",rate.name);putBoolean("dieselEast",east);putString("litres100",efficiency)}
+                preferenceRevision++
+                toast("Saved")
+            },::hubDestination,{live.refresh(setOf(Feed.FUEL),true,true)},::productLink)
+    }
+    @Composable private fun HubDetails(page:String){
+        preferenceRevision
+        liveClock
         val zones=conditions.zones
+        val now=malaysiaTime()
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-            Text(tr("Local forecast"),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+            Text(now.format(shortTime)+" MYT",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
             IconButton(onClick={refreshLive()}){Icon(Icons.Default.Refresh,tr("Refresh"))}
         }
-        if(zones.isEmpty() && (option("forecast") || option("rainWarnings") || option("floodAlerts")))Text(tr("District unavailable"))
-        val entries=activeTiles().filter{it.type !in setOf(Advisory.RAIN,Advisory.WEATHER,Advisory.FLOOD,Advisory.WATER)}
-        if(entries.isNotEmpty())ActionGroup{
-            entries.forEach{item->
-                Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                    DriveGlyph(item.type,tileColor(item.type),Modifier.size(32.dp))
-                    Text(listOf(tr(item.type.title),item.detail,if(item.distance>0 && item.type!=Advisory.WATER)turnDistance(item.distance) else "").filter{it.isNotEmpty()}.joinToString(" · "))
+        if(page=="Route alerts" || page=="Toll rates"){
+            val entries=activeTiles().filter{page=="Route alerts" || it.type in setOf(Advisory.TOLL,Advisory.PAID)}
+            if(entries.isEmpty() && page=="Route alerts")Text(tr("No current reminders"))
+            if(entries.isNotEmpty())ActionGroup{
+                entries.forEach{item->
+                    val target=alertDestination(item.type)
+                    Row(Modifier.fillMaxWidth().then(if(target==page)Modifier else Modifier.clickable{hubDestination(target)})
+                        .padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                        DriveGlyph(item.type,MaterialTheme.colorScheme.primary,Modifier.size(30.dp))
+                        Text(listOf(tr(item.type.title),item.detail,if(item.distance>0)turnDistance(item.distance) else "").filter{it.isNotEmpty()}.joinToString(" · "))
+                    }
                 }
             }
         }
-        zones.forEach{z->
-            if(option("forecast"))WeatherCard(z)
-            else if(z.warning!=null || z.flood!=null)Text(tr(z.section)+" · "+z.district,style=MaterialTheme.typography.titleMedium)
-            (listOfNotNull(z.warning)+z.otherWarnings).forEach{Text("MET · "+it.title+" · "+it.from.format(shortTime)+" – "+it.until.format(shortTime))}
-            z.flood?.let{Text("JPS · "+tr("Flood forecast")+" · "+it.area+" · "+it.start.format(shortTime)+" – "+it.end.format(shortTime))}
-        }
-        conditions.water.take(5).forEach{(station,km)->
-            Text("JPS · "+station.name+" · "+station.level+" · "+number(km,1)+" km · "+station.reading?.format(shortTime))
-        }
-        val missing=enabledFeeds().filter{it!=Feed.TOLLS && !fresh(it)}
-        if(missing.isNotEmpty())Text(tr("Limited coverage")+" · "+missing.map{it.title.substringBefore(" ·")}.distinct().joinToString(),style=MaterialTheme.typography.labelMedium)
-        Text(tr("District estimates only. Water alerts do not confirm flooded roads."),style=MaterialTheme.typography.bodySmall)
-        ActionGroup{
-            ActionRow(Icons.Default.Info,tr("Traffic info")){panel("Traffic")}
-            if(option("rates"))ActionRow(Icons.Default.List,tr("Toll rates"),"LATAR · Class 1"){prices=!prices}
-            if(prices && option("rates"))Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                Text(if(pack.fees.isEmpty())"P.U. (A) 283/2026 · "+feedTime(Feed.TOLLS) else pack.title)
-                val today=malaysiaTime().toLocalDate()
-                val table=pack.fees.ifEmpty{live.tariffs}.filter{today in it.from..it.until}
-                if(table.isEmpty())Text(tr("Unavailable"))
-                table.groupBy{it.sen}.forEach{(sen,plazas)->
-                    Text("RM "+number(sen/100.0,2)+" · "+plazas.joinToString(", "){it.plaza},style=MaterialTheme.typography.bodyMedium)
+        when(page){
+            "Weather"->{
+                if(!option("forecast"))SmartSwitch("forecast",tr("Local forecast"))
+                if(zones.isEmpty())Text(tr("District unavailable"))
+                zones.forEach{z->
+                    (listOfNotNull(z.warning)+z.otherWarnings).forEach{
+                        Text(z.district+" · MET · "+it.title+" · "+it.from.format(shortTime)+" – "+it.until.format(shortTime),color=MaterialTheme.colorScheme.error)
+                    }
+                    if(option("forecast"))WeatherCard(z)
+                }
+                if(option("rainWarnings"))Text("MET · "+tr("District weather warnings")+" · "+feedTime(Feed.WARNINGS))
+            }
+            "Water levels"->{
+                if(!option("waterLevels"))SmartSwitch("waterLevels",tr("Water level"))
+                if(!option("floodAlerts"))SmartSwitch("floodAlerts",tr("Flood forecast"))
+                zones.forEach{z->z.flood?.let{Text(tr(z.section)+" · JPS · "+tr("Flood forecast")+" · "+it.area+" · "+it.start.format(shortTime)+" – "+it.end.format(shortTime))}}
+                conditions.water.take(5).forEach{(station,km)->
+                    Text("JPS · "+station.name+" · "+station.level+" · "+number(km,1)+" km · "+station.reading?.format(shortTime))
+                }
+                if(conditions.water.isEmpty() && zones.none{it.flood!=null})Text(tr("No current reminders"))
+                listOf(Feed.FLOOD,Feed.WATER).filter{it in enabledFeeds()}.forEach{Text(it.title+" · "+feedTime(it))}
+                Text(tr("District estimates only. Water alerts do not confirm flooded roads."),style=MaterialTheme.typography.bodySmall)
+            }
+            "Toll rates"->{
+                if(!option("rates"))SmartSwitch("rates",tr("Toll rates"))
+                else{
+                    Text("LATAR · Class 1",style=MaterialTheme.typography.titleMedium)
+                    Text(tr("Reference rates only"),style=MaterialTheme.typography.bodyMedium)
+                    Text(if(pack.fees.isEmpty())"P.U. (A) 283/2026 · "+feedTime(Feed.TOLLS) else pack.title)
+                    val table=pack.fees.ifEmpty{live.tariffs}.filter{now.toLocalDate() in it.from..it.until}
+                    if(table.isEmpty())Text(tr("Unavailable"))
+                    table.groupBy{it.sen}.forEach{(sen,plazas)->Text(sen.priceText()+" · "+plazas.joinToString(", "){it.plaza})}
                 }
             }
-            ActionRow(Icons.Default.Info,tr("Sources"),"MET Malaysia · JPS · MYT"){sources=!sources}
-            if(sources)Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            "Sources"->{
                 enabledFeeds().forEach{feed->Text(feed.title+" · "+feedTime(feed),style=MaterialTheme.typography.bodyMedium)}
-            }
-            ActionRow(Icons.Default.Settings,tr("Settings")){controls=!controls}
-            if(controls){
-                SmartSwitch("liveStrip",tr("Show on map"))
-                SmartSwitch("autoLive",tr("Refresh while app is open"))
-                SmartSwitch("forecast",tr("Local forecast"))
-                SmartSwitch("rates",tr("Toll rates"))
-                ActionRow(Icons.Default.Settings,tr("Navigation alerts")){panel("Navigation alerts")}
+                TextButton(onClick={productLink(FUEL_SOURCE)}){Text("MOF · data.gov.my · CC BY 4.0")}
+                ActionRow(Icons.Default.Settings,tr("Live information")){panel("Live information")}
             }
         }
+    }
+    @Composable private fun Information(){
+        SmartSwitch("liveStrip",tr("Show on map"))
+        SmartSwitch("autoLive",tr("Refresh while app is open"))
+        SmartSwitch("forecast",tr("Local forecast"))
+        SmartSwitch("rates",tr("Toll rates"))
+        SmartSwitch("fuelRates",tr("Fuel prices"))
+        if(!guidance && option("fuelRates")){
+            SmartSwitch("weeklyFuel",tr("Weekly price reminder"),false)
+            ActionRow(Icons.Default.Edit,tr("Fuel prices"),pumpSummary()){panel("Fuel prices")}
+        }
+        ActionRow(Icons.Default.Settings,tr("Navigation alerts")){panel("Navigation alerts")}
+        ActionRow(Icons.Default.Info,tr("Sources")){panel("Sources")}
     }
 
     private var briefUntil by mutableLongStateOf(0L)
@@ -4739,7 +4851,7 @@ class MainActivity : ComponentActivity() {
             briefUntil=0
         }
         if(text.isEmpty() || !guidance || !guidanceFollow || arrivalMark!=null || navAlert!=NavAlert.NONE ||
-            quickPanel!=null || quickMenu || upcomingManeuverDistance()<.30)return
+            quickPanel!=null || upcomingManeuverDistance()<.30)return
         LaunchedEffect(end,text){
             delay(600)
             if(briefUntil==end && option("speakBrief",false) && guidanceReady && upcomingManeuverDistance()>.8 &&
@@ -5650,7 +5762,7 @@ class MainActivity : ComponentActivity() {
         liveSummary=false;setArrival(null);parkingDestination=null;arrivalDetails=null;suppressMark=false
         resumeGuidance=false
         cancelCountdown();pinPlace=null;favoriteEdit=null;markerSelected=null;assignPlace=null;routeStepsOpen=false;stopAtKm=null;stopEstimate="";detourSummary="";directRemainingKm=null;directRemainingSeconds=null
-        quickMenu=false;quickPanel=null;sheetExpanded=false;viaStop=null;queuedStops=emptyList();stopArrived=false;nextSignal=null
+        quickPanel=null;sheetExpanded=false;viaStop=null;queuedStops=emptyList();stopArrived=false;nextSignal=null
         stopGuidance()
         clearRoute()
         manualOrigin=false;routeOrigin=null;routeUsesGps=false;sharedOriginName=null
@@ -5816,7 +5928,6 @@ class MainActivity : ComponentActivity() {
         if(routeStepsOpen){routeStepsOpen=false;sheetExpanded=false;return}
         if(cameraSelected!=null){cameraSelected=null;return}
         if(quickPanel!=null){panelBack();return}
-        if(quickMenu){quickMenu=false;return}
         when(currentMode){
             "SharedRoute"->endTrip()
             "AdjustPin"->{pinPlace=null;pinNearbyGeneration++;favoriteEdit=null;if(pinReturn=="RoutePreview"){showMode("RoutePreview");fitRoute()}else showMode(pinReturn)}

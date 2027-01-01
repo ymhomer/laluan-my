@@ -2,13 +2,28 @@
 
 A personal, non-profit, open-source Android navigation companion for Malaysia. Created and maintained by Alan Tan with AI assistance from ChatGPT and OpenAI Codex.
 
-**0.9.3 Alpha 3 · Build 38** · 31 December 2026 · Android 8.0 or later
+**0.9.4 Alpha 1 · Build 39** · 1 January 2027 · Android 8.0 or later
 
 [Download a published APK](https://github.com/ymhomer/laluan-my/releases) · [Changelog](CHANGELOG.md) · [Device tests](DEVICE-TESTS.md) · [Report a problem](#report-a-problem)
 
-Look for `LaluanMY-v0.9.3-alpha.3-build38.apk` under the matching release. Source builds can precede publication. This alpha still needs device and road testing. Review your route before departure and follow road signs. ETAs exclude live traffic. Mapped signals do not show live light phases.
+Look for `LaluanMY-v0.9.4-alpha.1-build39.apk` under the matching release. Source builds can precede publication. This alpha still needs device and road testing. Review your route before departure and follow road signs. ETAs exclude live traffic. Mapped signals do not show live light phases.
 
-## What's new in Build 38
+## What's new in Build 39
+
+### Drive Hub
+
+- Open the map menu for a weather summary, fuel prices, toll reference, road information, cameras, rest areas and your last saved parking location. During guidance the menu prioritises fuel, parking, assistance and route alerts. Weather, water and toll reminders open their own details.
+- Check weekly Ministry of Finance retail and subsidy prices, regional diesel, recent history and weekly changes. Retail is the default. Selecting a scheme does not confirm eligibility, remaining allowance, station acceptance or stock.
+- Estimate litres, spending and potential savings. Set consumption in L/100 km and review fuel cost from a route preview. Only explicitly entered tolls are added. Optional in-app price reminders appear on the idle map.
+- The app checks effective dates in Malaysia and excludes weekly change rows from prices. Estimates are unavailable when the current price is missing. Official data may change.
+
+### Fuel data and assumptions
+
+[Ministry of Finance via data.gov.my](https://data.gov.my/data-catalogue/fuelprice) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Laluan MY filters the weekly national CSV, computes week-on-week differences and calculates estimates locally. No location, MyKad or vehicle identifier is needed for prices. The original dataset is unchanged. The app checks every six hours while open with automatic refresh enabled, retries on expiry and supports manual refresh. Only a record effective for the current seven-day MYT period is used, including offline. Live information settings control the feed and the optional price reminder. Check [BUDI MADANI](https://www.budimadani.gov.my/) for your own entitlement.
+
+Choose the rate and save it before leaving the screen. Diesel defaults to Peninsular Malaysia. Enable the East Malaysia switch for Sabah, Sarawak or Labuan. Estimates assume the chosen rate for the entire fill. Trip cost starts at 7.5 L/100 km until you save your vehicle's consumption. Enter known tolls manually. LATAR schedules alone cannot determine trip charges. Price reminders are in-app only, at most once per effective week when a comparable rate changed.
+
+## Build 38 background
 
 ### Forecasts and alerts
 
@@ -24,7 +39,7 @@ Look for `LaluanMY-v0.9.3-alpha.3-build38.apk` under the matching release. Sourc
 ### Updates and links
 
 - Open **Settings → About → App updates** for APKs, cumulative signed data patches and advanced service settings. The Settings badge is inset. Supported web links open inside the app with back, share, retry and external browser actions.
-- Install Build 38 as a complete APK. Build 37 P001 stays scoped to its original APK. The new baseline narrows road matching to 10 m, uses lead distances of 750 m for toll plazas and 500 m for mapped cameras, and uses a teal forecast card. See the [accuracy review](ACCURACY-REVIEW.md) for evidence and limits.
+- Install Build 39 using the APK or the built-in updater. Build 37 P001 stays scoped to its original APK. The new baseline narrows road matching to 10 m, uses lead distances of 750 m for toll plazas and 500 m for mapped cameras, and uses a teal forecast card. See the [accuracy review](ACCURACY-REVIEW.md) for evidence and limits.
 - Future supported upgrades can reconstruct a verified APK from a smaller signed difference file. Android installation still requires user action. Patches cannot execute code.
 
 ### Data and coverage
@@ -139,9 +154,9 @@ On Windows, replace `./gradlew` with `gradlew.bat`. The debug APK appears at `ap
 ### Publishing an update
 
 1. Increment the Android version code and align the project metadata, Gradle, user agents, homepage, change history and device tests. Keep the signing key outside Git.
-2. Run the build and tests above. Verify the candidate with `python3 tests/release_metadata.py path/to/LaluanMY-v0.9.3-alpha.3-build38.apk`. Use the correct filename for each build.
+2. Run the build and tests above. Verify the candidate with `python3 tests/release_metadata.py path/to/LaluanMY-v0.9.4-alpha.1-build39.apk`. Use the correct filename for each build.
 3. Integrate reviewed source, documentation, tests and workflows into `main`. Recheck the resulting tree and tag the verified commit. Preserve all previous tags and releases.
-4. Use the matching GitHub tag, such as `v0.9.3-alpha.3`. Mark Alpha, Beta and RC builds as pre-releases. Attach one signed APK with the exact name, such as `LaluanMY-v0.9.3-alpha.3-build38.apk`. GitHub release metadata must include its SHA-256 digest.
+4. Use the matching GitHub tag, such as `v0.9.4-alpha.1`. Mark Alpha, Beta and RC builds as pre-releases. Attach one signed APK with the exact name, such as `LaluanMY-v0.9.4-alpha.1-build39.apk`. GitHub release metadata must include its SHA-256 digest.
 5. Compare the two remote Git trees at publication. Verify the public download against the tagged metadata and the previous signer. The read-only **Audit published APK** workflow supports the `LALUAN_SIGNER_SHA256` certificate fingerprint variable. Confirm the previous version detects the update and the new version does not offer itself again. Report any outstanding differences.
 
 ## Technology and services

@@ -11,7 +11,7 @@ internal object Language {
         else->null
     }
     fun resolve(locales:LocaleList):String=(0 until locales.size()).firstNotNullOfOrNull{code(locales[it])}?:"en"
-    private val labels=LABELS.lineSequence().associate{line->
+    private val labels=sequenceOf(HUB_LABELS,CORE_LABELS,EXTRA_LABELS).flatMap{it.lineSequence()}.associate{line->
         val columns=line.split('|')
         columns.first() to columns.drop(1)
     }
@@ -40,7 +40,41 @@ internal object Language {
         return if(road.isEmpty())translated else "$translated ${text(code,"onto")} $road"
     }
 
-    private const val LABELS="""Language|Bahasa|语言|語言|மொழி
+    // Keep each UTF-8 constant below the JVM class file limit.
+    private const val HUB_LABELS="""Drive Hub|Hab pemanduan|驾驶中心|駕駛中心|ஓட்டுநர் மையம்
+Weather|Cuaca|天气|天氣|வானிலை
+Water levels|Paras air|水位|水位|நீர்மட்டம்
+Route alerts|Amaran laluan|路线提醒|路線提醒|வழி எச்சரிக்கைகள்
+SOS|SOS|SOS|SOS|SOS
+Tools|Alat|工具|工具|கருவிகள்
+Fuel prices|Harga bahan api|油价|油價|எரிபொருள் விலை
+Retail price|Harga runcit|普通零售价|一般零售價|சில்லறை விலை
+Current prices unavailable|Harga semasa tidak tersedia|暂无本期油价|暫無本期油價|தற்போதைய விலை கிடைக்கவில்லை
+Weekly change|Perubahan mingguan|较上周|較上週|வார மாற்றம்
+Unchanged|Kekal|持平|持平|மாற்றமில்லை
+Weekly price reminder|Peringatan harga mingguan|每周油价变动提醒|每週油價變動提醒|வார விலை மாற்ற அறிவிப்பு
+Price history|Sejarah harga|历史油价|歷史油價|விலை வரலாறு
+Find nearby stations|Cari stesen berdekatan|查找附近油站|尋找附近油站|அருகிலுள்ள நிலையங்கள்
+Check eligibility|Semak kelayakan|查询资格|查詢資格|தகுதியைச் சரிபார்
+Weekly rates, not station quotes.|Harga mingguan, bukan harga khusus stesen.|每周公布价，非单站报价。|每週公布價，非單站報價。|வார விலை. நிலையத்தின் தனிப்பட்ட விலை அல்ல.
+Subsidies require eligibility and quota. Neither is checked here.|Subsidi tertakluk pada kelayakan dan kuota. Kedua-duanya tidak disemak di sini.|补贴须符合资格且有剩余额度，本应用未核实两者。|補貼須符合資格且有剩餘額度，本應用未核實兩者。|மானியத்துக்குத் தகுதியும் ஒதுக்கீடும் தேவை. இங்கு அவை சரிபார்க்கப்படவில்லை.
+Sabah, Sarawak & Labuan|Sabah, Sarawak & Labuan|沙巴、砂拉越和纳闽|沙巴、砂拉越和納閩|சபா, சரவாக் மற்றும் லாபுவான்
+Save fuel preferences|Simpan pilihan bahan api|保存燃油偏好|儲存燃油偏好|எரிபொருள் விருப்பத்தைச் சேமி
+Fuel calculator|Kalkulator bahan api|加油计算器|加油計算機|எரிபொருள் கணிப்பான்
+Trip cost|Kos perjalanan|行程费用|行程費用|பயணச் செலவு
+Enter budget in RM|Masukkan bajet dalam RM|按金额输入（RM）|按金額輸入（RM）|பட்ஜெட்டை RM இல் உள்ளிடு
+Litres|Liter|升|公升|லிட்டர்
+Check your numbers|Semak nilai yang diisi|请检查输入的数值|請檢查輸入的數值|எண்களைச் சரிபார்க்கவும்
+Potential savings|Anggaran penjimatan|预计节省|預計節省|சாத்தியமான சேமிப்பு
+Estimated fuel|Anggaran bahan api|预计燃油|預計燃油|எரிபொருள் மதிப்பீடு
+Distance|Jarak|距离|距離|தூரம்
+Consumption|Penggunaan bahan api|平均油耗|平均油耗|எரிபொருள் பயன்பாடு
+Known tolls (optional)|Tol diketahui (pilihan)|已知过路费（选填）|已知過路費（選填）|தெரிந்த சுங்கம் (விருப்பம்)
+Including entered tolls|Termasuk tol yang diisi|含已输入的过路费|含已輸入的過路費|உள்ளிட்ட சுங்கம் உட்பட
+Tolls excluded|Tidak termasuk tol|未含过路费|未含過路費|சுங்கம் சேர்க்கப்படவில்லை
+No current reminders|Tiada peringatan semasa|暂无提醒|暫無提醒|தற்போது நினைவூட்டல்கள் இல்லை
+Reference rates only|Kadar rujukan sahaja|仅供参考，未确认本次收费|僅供參考，未確認本次收費|குறிப்புக்கான கட்டணங்கள் மட்டும்"""
+    private const val CORE_LABELS="""Language|Bahasa|语言|語言|மொழி
 Voice language|Bahasa suara|语音语言|語音語言|குரல் மொழி
 System default|Ikut sistem|跟随系统|跟隨系統|சாதன மொழி
 Offline voice unavailable|Suara luar talian tiada|离线语音不可用|離線語音無法使用|இணையமில்லா குரல் இல்லை
@@ -286,8 +320,8 @@ Options|Pilihan|选项|選項|விருப்பங்கள்
 Personal|Peribadi|个人|個人|தனிப்பட்டவை
 Pharmacy|Farmasi|药房|藥房|மருந்தகம்
 Privacy & data|Privasi dan data|隐私与数据|隱私與資料|தனியுரிமையும் தரவும்
-Quick tools|Alat pantas|快捷工具|快捷工具|விரைவுக் கருவிகள்
-R&R|R&R|休息站|休息站|ஓய்விடம்
+Quick tools|Alat pantas|快捷工具|快捷工具|விரைவுக் கருவிகள்"""
+    private const val EXTRA_LABELS="""R&R|R&R|休息站|休息站|ஓய்விடம்
 Remove favorite|Buang kegemaran|取消收藏|移除收藏|விருப்பத்திலிருந்து நீக்கு
 Reorder|Susun semula|重新排序|重新排序|வரிசையை மாற்று
 Replace|Ganti|替换|取代|மாற்று
@@ -538,4 +572,5 @@ Only the details below will be shared.|Hanya butiran di bawah akan dikongsi.|仅
 Directions|Panduan arah|路线指引|路線指引|வழிகாட்டல்
 Other|Lain-lain|其他|其他|மற்றவை
 Waiting for Wi-Fi|Menunggu Wi-Fi|等待 Wi-Fi|等待 Wi-Fi|வைஃபைக்குக் காத்திருக்கிறது"""
+
 }

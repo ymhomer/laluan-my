@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.4-alpha.1 · Build 39 — 2027-01-01
+
+### Drive Hub
+
+- Open the map menu for a weather summary, fuel prices, toll reference, road information, cameras, rest areas and your last saved parking location. During guidance the menu prioritises fuel, parking, assistance and route alerts. Weather, water and toll reminders open their own details.
+- Check weekly Ministry of Finance retail and subsidy prices, regional diesel, recent history and weekly changes. Retail is the default. Selecting a scheme does not confirm eligibility, remaining allowance, station acceptance or stock.
+- Estimate litres, spending and potential savings. Set consumption in L/100 km and review fuel cost from a route preview. Only explicitly entered tolls are added. Optional in-app price reminders appear on the idle map.
+- The app checks effective dates in Malaysia and excludes weekly change rows from prices. Estimates are unavailable when the current price is missing. Official data may change.
+
 ## 0.9.3-alpha.3 · Build 38 — 2026-12-31
 
 ### Forecasts and alerts

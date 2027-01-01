@@ -25,6 +25,9 @@ fun main(args:Array<String>){
                     url.path.endsWith("/warning/")->File(dir,"warning.json")
                     url.path.endsWith("getdisse.php")->File(dir,"flood.json")
                     url.path.endsWith("latestreadingstrendabc.json")->File(dir,"levels.json")
+                    url.path.endsWith("fuelprice.csv")->File(dir,"fuel.csv").apply{
+                        writeText("series_type,date,ron95,ron97,diesel\nlevel,"+malaysiaTime().toLocalDate()+",3.37,3.70,4.22")
+                    }
                     else->File("app/src/main/assets/rates-my.json")
                 }.inputStream()
             }
@@ -37,8 +40,8 @@ fun main(args:Array<String>){
             instance.refresh(feeds,online,false)
             val end=System.currentTimeMillis()+30000
             while(instance.states.values.any{it.busy} && System.currentTimeMillis()<end)Thread.sleep(50)
-            check(instance.states.size==5 && instance.states.values.none{it.busy})
-            check(instance.tariffs.size==7)
+            check(instance.states.size==feeds.size && instance.states.values.none{it.busy})
+            check(instance.tariffs.size==7 && instance.fuel.first().sen[PumpRate.PETROL]==337)
             check(instance.forecast.isNotEmpty() && instance.alerts.isNotEmpty() && instance.levels.isNotEmpty()){instance.states}
             if(online && !fail.get())check(instance.states.all{(key,v)->v.fresh(key,System.currentTimeMillis())})
             if(!online)check(instance.states.values.all{it.cached})
@@ -48,16 +51,16 @@ fun main(args:Array<String>){
         }finally{instance.close()}
     }
     replay(true)
-    check(calls.get()==5)
+    check(calls.get()==feeds.size)
     replay(false)
-    check(calls.get()==5)
+    check(calls.get()==feeds.size)
     here.cacheDir.listFiles()!!.forEach{file->
         val feed=feeds.single{file.name=="live-"+it.name+".json"}
         check(file.setLastModified(System.currentTimeMillis()-feed.minutes*61000L))
     }
     fail.set(true)
     replay(true)
-    check(calls.get()==10)
+    check(calls.get()==2*feeds.size)
     val t=System.currentTimeMillis()
     val state=FeedState(t)
     check(!state.fresh(Feed.FORECAST,t-1) && state.fresh(Feed.FORECAST,t+3599999) && !state.fresh(Feed.FORECAST,t+3600000))
@@ -69,7 +72,7 @@ fun main(args:Array<String>){
         val until=System.currentTimeMillis()+10000L
         while(offline.states[Feed.WATER]?.busy==true && System.currentTimeMillis()<until)Thread.sleep(10)
         check(offline.levels.single().let{it.district=="Pontian" && it.reading==null && it.metres==null})
-        check(offline.states[Feed.WATER]!!.time==0L && calls.get()==10)
+        check(offline.states[Feed.WATER]!!.time==0L && calls.get()==2*feeds.size)
     }finally{offline.close()}
     println("PASS: negative age, one-hour forecast boundary and offline district without stale readings")
     println("PASS: live repository JVM simulation with synthetic feeds, initial refresh, offline restore, stale cache with HTTP 503, retry suppression and tariff fallback")

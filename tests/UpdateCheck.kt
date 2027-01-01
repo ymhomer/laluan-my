@@ -4,12 +4,12 @@ import java.io.IOException
 import java.util.concurrent.CancellationException
 
 fun main(){
-    val next=releaseAsset("v0.9.3-alpha.3",true,"LaluanMY-v0.9.3-alpha.3-build38.apk",100,
+    val next=releaseAsset("v0.9.4-alpha.1",true,"LaluanMY-v0.9.4-alpha.1-build39.apk",100,
         "sha256:"+"ab".repeat(32),"2026-12-30","")!!
     repeat(100){
         checkCatalogueResponse(200,"0")
-        check(recommended(listOf(next),"0.9.3-alpha.2",37)==next)
-        val candidate=recommended(listOf(next),next.name,38)
+        check(recommended(listOf(next),"0.9.3-alpha.3",38)==next)
+        val candidate=recommended(listOf(next),next.name,39)
         val status=checkResult(null,candidate!=null)
         check(candidate==null)
         cleanupUpdates { if(it%2==1)throw SecurityException() else throw IOException() }
@@ -24,5 +24,5 @@ fun main(){
     check(retryCheck(java.net.SocketTimeoutException()))
     check(runCatching{checkResult(CancellationException(),false)}.exceptionOrNull() is CancellationException)
     check(runCatching{cleanupUpdates{throw CancellationException()}}.exceptionOrNull() is CancellationException)
-    println("PASS: 37 to 38, no self-update, repeated checks, cleanup, rate limit, retry and cancellation")
+    println("PASS: 38 to 39, no self-update, repeated checks, cleanup, rate limit, retry and cancellation")
 }

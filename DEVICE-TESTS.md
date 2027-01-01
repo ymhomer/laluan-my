@@ -1,6 +1,14 @@
 # Laluan MY device acceptance plan
 
-Build 38 is an alpha. This document lists checks to run on Android. All rows begin unverified. Use a parked car, a passenger, an emulator or a controlled GPS replay for interactions. Record Android version, device, app version, locale, display size and provider status with each result. Avoid real home or work locations in shared test evidence.
+Build 39 is an alpha. This document lists checks to run on Android. All rows begin unverified. Use a parked car, a passenger, an emulator or a controlled GPS replay for interactions. Record Android version, device, app version, locale, display size and provider status with each result. Avoid real home or work locations in shared test evidence.
+
+## Build 39 checks
+
+- Upgrade from 38 with the same signer, verify settings and parking retention, fallback to full APK and no self-update.
+- Test the menu on phones and landscape with large text, both themes, all five languages and three-key navigation. Open each tile and return. Verify the saved car pin and roadside assistance. Try the menu during navigation and after arrival.
+- Check the weekly summary against MOF. Test manual refresh, offline startup, rollover at midnight MYT, missing rates, optional weekly reminders, fuel selection and both diesel regions.
+- Verify money and litre inputs, unsaved versus saved consumption, partial toll estimates, preview distance, explicit station selection and reminder drill-downs. Test a trip without a subsidy.
+- Verify that fuel downloads follow the feed settings and the BUDI portal opens without passing identity or coordinates.
 
 ## Build 38 checks
 
